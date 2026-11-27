@@ -4,6 +4,12 @@ Last updated: 2026-11-27, Asia/Calcutta.
 
 ## Latest completed work
 
+- November 27 Razorpay removed at the user's request (old, unused): package,
+  razorpay.service.ts, /api/payments/razorpay/* routes, web helpers, env keys. The
+  plain UPI QR link (upi-qr.service.ts) stays. API and web tsc, API jest 21/21.
+  Browser suite not rerun after this. Work for the single-PC client now lives in
+  the private repo d:/works/restaurant-pos (faisaln-source/restaurant-pos-client).
+
 - November 26 end of session (user paused, resuming tomorrow). Local API runs the
   latest build on port 4000 (started from a shell; restart with npm start in
   apps/api if it stopped). Open questions for the user: is the 6-hour leftover
