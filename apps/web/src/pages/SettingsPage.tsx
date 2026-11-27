@@ -26,29 +26,11 @@ import {
 import { fetchMenuItems, updateMenuItem } from '../services/menu.service';
 import type { KitchenStation, MenuItem } from '../lib/types';
 import toast from 'react-hot-toast';
+import { readRestaurantSettings, useRestaurantSettings, type RestaurantSettings } from '../lib/settings';
+import { validateServerUrl } from '../lib/server';
+import { clearTokens } from '../lib/api';
 
 
-interface RestaurantSettings {
-  restaurantName: string;
-  taxRate: number;
-  currency: string;
-  enableNotifications: boolean;
-  enableSounds: boolean;
-  autoConfirmOrders: boolean;
-  showPrepTime: boolean;
-  darkMode: boolean;
-}
-
-const DEFAULT_SETTINGS: RestaurantSettings = {
-  restaurantName: 'RestoPOS',
-  taxRate: 5,
-  currency: '₹',
-  enableNotifications: true,
-  enableSounds: true,
-  autoConfirmOrders: false,
-  showPrepTime: true,
-  darkMode: true,
-};
 
 const STATION_COLORS = [
   '#6366f1', '#f59e0b', '#10b981', '#ef4444', '#3b82f6',
@@ -78,10 +60,15 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean
 
 export default function SettingsPage() {
   const { profile } = useAuthStore();
-  const [settings, setSettings] = useState<RestaurantSettings>(() => {
-    const saved = localStorage.getItem('pos_settings');
-    return saved ? { ...DEFAULT_SETTINGS, ...JSON.parse(saved) } : DEFAULT_SETTINGS;
-  });
+  const settings = useRestaurantSettings();
+  const [restaurantName, setRestaurantName] = useState(settings.restaurantName);
+  const [taxRate, setTaxRate] = useState(String(settings.taxRate));
+  useEffect(() => {
+    setRestaurantName(settings.restaurantName);
+  }, [settings.restaurantName]);
+  useEffect(() => {
+    setTaxRate(String(settings.taxRate));
+  }, [settings.taxRate]);
 
   const [profileName, setProfileName] = useState(profile?.name ?? '');
   const [currentPassword, setCurrentPassword] = useState('');
@@ -90,12 +77,20 @@ export default function SettingsPage() {
   const [savingProfile, setSavingProfile] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
 
-  const updateSetting = <K extends keyof RestaurantSettings>(key: K, value: RestaurantSettings[K]) => {
-    setSettings(prev => {
-      const next = { ...prev, [key]: value };
+  const updateSetting = async <K extends keyof RestaurantSettings>(key: K, value: RestaurantSettings[K]) => {
+    if (key === 'taxRate' && (Number(value) < 0 || Number(value) > 100 || !Number.isFinite(Number(value)))) return;
+    try {
+      if (['restaurantName', 'taxRate', 'autoConfirmOrders'].includes(key)) {
+        await api.patch('/api/settings', { [key]: value });
+      }
+      const next = { ...readRestaurantSettings(), [key]: value };
       localStorage.setItem('pos_settings', JSON.stringify(next));
-      return next;
-    });
+      window.dispatchEvent(new Event('pos:settings-changed'));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not save setting');
+      setRestaurantName(settings.restaurantName);
+      setTaxRate(String(settings.taxRate));
+    }
   };
 
   const handleSaveProfile = async () => {
@@ -103,7 +98,9 @@ export default function SettingsPage() {
     if (!profile) return;
     setSavingProfile(true);
     try {
-      await updateUserProfile(profile.id, { name: profileName });
+      const updated = await updateUserProfile(profile.id, { name: profileName.trim() });
+      useAuthStore.getState().setProfile(updated);
+      setProfileName(updated.name);
       toast.success('Profile updated');
     } catch {
       toast.error('Failed to update profile');
@@ -332,16 +329,6 @@ export default function SettingsPage() {
 
   return (
     <div className="space-y-6 max-w-4xl mx-auto">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-extrabold tracking-tight flex items-center gap-2">
-          <Settings className="w-6 h-6 text-primary" /> Settings
-        </h1>
-        <p className="text-xs text-muted-foreground mt-0.5">
-          Configure restaurant parameters, regional details, alerts, and account security
-        </p>
-      </div>
-
       <div className="grid grid-cols-1 gap-6">
 
         {/* ── Profile ─────────────────────────────────────────────────────── */}
@@ -352,8 +339,8 @@ export default function SettingsPage() {
                 <User className="w-4 h-4" />
               </div>
               <div>
-                <CardTitle className="text-base font-bold">User Profile</CardTitle>
-                <CardDescription className="text-xs">Your personal account details and access level</CardDescription>
+                <CardTitle className="text-lg font-semibold">Your account</CardTitle>
+                <CardDescription className="text-sm">Your name as it shows on bills and screens</CardDescription>
               </div>
             </div>
           </CardHeader>
@@ -371,11 +358,11 @@ export default function SettingsPage() {
                     <Shield className="w-3 h-3" /> {profile?.role ?? 'STAFF'}
                   </Badge>
                 </div>
-                <p className="text-xs text-muted-foreground">{profile?.email ?? '—'}</p>
+                <p className="text-sm text-muted-foreground">{profile?.email ?? '—'}</p>
               </div>
             </div>
             <div className="space-y-2 max-w-sm">
-              <label className="text-xs font-semibold text-foreground">Display Name</label>
+              <label className="text-sm font-medium text-foreground">Your name</label>
               <Input value={profileName} onChange={e => setProfileName(e.target.value)} placeholder="Enter your name" />
             </div>
           </CardContent>
@@ -395,42 +382,44 @@ export default function SettingsPage() {
                 <Store className="w-4 h-4" />
               </div>
               <div>
-                <CardTitle className="text-base font-bold">Restaurant Preferences</CardTitle>
-                <CardDescription className="text-xs">Store branding, tax rates, and checkout behavior</CardDescription>
+                <CardTitle className="text-lg font-semibold">Restaurant</CardTitle>
+                <CardDescription className="text-sm">Name, tax and how orders work</CardDescription>
               </div>
             </div>
           </CardHeader>
           <CardContent className="p-6 divide-y divide-border/40">
-            <div className="flex items-center justify-between py-3.5 first:pt-0">
+            <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-between py-3.5 first:pt-0">
               <div className="space-y-0.5">
-                <p className="text-sm font-semibold text-foreground">Restaurant Name</p>
-                <p className="text-xs text-muted-foreground">Displayed on the top header, sidebar, and print receipts</p>
+                <p className="text-base font-medium text-foreground">Restaurant Name</p>
+                <p className="text-sm text-muted-foreground">Shown at the top of the app and on printed bills</p>
               </div>
-              <Input className="w-56" value={settings.restaurantName} onChange={e => updateSetting('restaurantName', e.target.value)} />
+              <Input className="w-full sm:w-56" aria-label="Restaurant name" value={restaurantName} onChange={e => setRestaurantName(e.target.value)} onBlur={() => void updateSetting('restaurantName', restaurantName.trim())} />
             </div>
-            <div className="flex items-center justify-between py-3.5">
+            <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-between py-3.5">
               <div className="space-y-0.5">
-                <p className="text-sm font-semibold text-foreground">Default Tax Rate (%)</p>
-                <p className="text-xs text-muted-foreground">Standard GST or service tax automatically applied at checkout</p>
+                <p className="text-base font-medium text-foreground">Tax (GST) %</p>
+                <p className="text-sm text-muted-foreground">Added to every bill</p>
               </div>
               <Input
-                className="w-28 text-right font-mono"
+                className="w-full sm:w-28 text-right tabular-nums"
                 type="number" min={0} max={100} step={0.5}
-                value={settings.taxRate}
-                onChange={e => updateSetting('taxRate', Number(e.target.value))}
+                aria-label="Default tax rate"
+                value={taxRate}
+                onChange={e => setTaxRate(e.target.value)}
+                onBlur={() => void updateSetting('taxRate', Number(taxRate))}
               />
             </div>
             <div className="flex items-center justify-between py-3.5">
               <div className="space-y-0.5">
-                <p className="text-sm font-semibold text-foreground">Auto-confirm New Orders</p>
-                <p className="text-xs text-muted-foreground">Bypass manual review and immediately transmit orders to kitchen display</p>
+                <p className="text-base font-medium text-foreground">Send orders straight to the kitchen</p>
+                <p className="text-sm text-muted-foreground">When on, new orders do not wait for someone to accept them</p>
               </div>
               <Toggle checked={settings.autoConfirmOrders} onChange={v => updateSetting('autoConfirmOrders', v)} />
             </div>
             <div className="flex items-center justify-between py-3.5 last:pb-0">
               <div className="space-y-0.5">
-                <p className="text-sm font-semibold text-foreground">Show Preparation Time</p>
-                <p className="text-xs text-muted-foreground">Display estimated preparation durations on customer tickets</p>
+                <p className="text-base font-medium text-foreground">Show cooking time</p>
+                <p className="text-sm text-muted-foreground">Shows how long each dish takes on the order screen</p>
               </div>
               <Toggle checked={settings.showPrepTime} onChange={v => updateSetting('showPrepTime', v)} />
             </div>
@@ -445,23 +434,23 @@ export default function SettingsPage() {
                 <Bell className="w-4 h-4" />
               </div>
               <div>
-                <CardTitle className="text-base font-bold">Notifications & Sound</CardTitle>
-                <CardDescription className="text-xs">Audio chimes and live browser push triggers</CardDescription>
+                <CardTitle className="text-lg font-semibold">Alerts and sounds</CardTitle>
+                <CardDescription className="text-sm">Pop-ups and bell sounds</CardDescription>
               </div>
             </div>
           </CardHeader>
           <CardContent className="p-6 divide-y divide-border/40">
             <div className="flex items-center justify-between py-3.5 first:pt-0">
               <div className="space-y-0.5">
-                <p className="text-sm font-semibold text-foreground">Order Notifications</p>
-                <p className="text-xs text-muted-foreground">Receive real-time toast alerts when new orders are created or updated</p>
+                <p className="text-base font-medium text-foreground">Order pop-ups</p>
+                <p className="text-sm text-muted-foreground">Show a small message when an order comes in or changes</p>
               </div>
               <Toggle checked={settings.enableNotifications} onChange={v => updateSetting('enableNotifications', v)} />
             </div>
             <div className="flex items-center justify-between py-3.5 last:pb-0">
               <div className="space-y-0.5">
-                <p className="text-sm font-semibold text-foreground">Kitchen Chime Sounds</p>
-                <p className="text-xs text-muted-foreground">Play bell notification chime when kitchen orders are marked ready</p>
+                <p className="text-base font-medium text-foreground">Bell when food is ready</p>
+                <p className="text-sm text-muted-foreground">Rings when the kitchen marks food ready</p>
               </div>
               <Toggle checked={settings.enableSounds} onChange={v => updateSetting('enableSounds', v)} />
             </div>
@@ -476,23 +465,23 @@ export default function SettingsPage() {
                 <Lock className="w-4 h-4" />
               </div>
               <div>
-                <CardTitle className="text-base font-bold text-rose-400">Security & Credentials</CardTitle>
-                <CardDescription className="text-xs">Update your sign-in password to protect your terminal</CardDescription>
+                <CardTitle className="text-base font-semibold">Password</CardTitle>
+                <CardDescription className="text-sm">Change the password you use to log in</CardDescription>
               </div>
             </div>
           </CardHeader>
           <CardContent className="p-6 space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-foreground">Current Password</label>
+                <label className="text-sm font-medium text-foreground">Current Password</label>
                 <Input type="password" value={currentPassword} onChange={e => setCurrentPassword(e.target.value)} placeholder="••••••••" />
               </div>
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-foreground">New Password</label>
+                <label className="text-sm font-medium text-foreground">New Password</label>
                 <Input type="password" value={newPassword} onChange={e => setNewPassword(e.target.value)} placeholder="Min 6 characters" />
               </div>
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-foreground">Confirm New Password</label>
+                <label className="text-sm font-medium text-foreground">Confirm New Password</label>
                 <Input type="password" value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} placeholder="Re-type password" />
               </div>
             </div>
@@ -513,8 +502,8 @@ export default function SettingsPage() {
                 <ChefHat className="w-4 h-4" />
               </div>
               <div>
-                <CardTitle className="text-base font-bold">Kitchen Stations</CardTitle>
-                <CardDescription className="text-xs">
+                <CardTitle className="text-lg font-semibold">Kitchen counters</CardTitle>
+                <CardDescription className="text-sm">
                   Define kitchen stations (e.g. Juice Bar, Grill, Bakery) and assign menu items to each.
                   Orders are automatically routed to the correct station.
                 </CardDescription>
@@ -572,7 +561,7 @@ export default function SettingsPage() {
                                   key={c}
                                   type="button"
                                   onClick={() => setEditStationData(p => ({ ...p, color: c }))}
-                                  className="h-5 w-5 rounded-full border-2 cursor-pointer transition-transform hover:scale-110"
+                                  className="h-5 w-5 rounded-full border-2 cursor-pointer transition-transform "
                                   style={{
                                     backgroundColor: c,
                                     borderColor: editStationData.color === c ? 'white' : 'transparent',
@@ -583,7 +572,7 @@ export default function SettingsPage() {
                             <div className="flex gap-1 ml-auto">
                               <button
                                 type="button"
-                                onClick={() => handleUpdateStation(station.id)}
+                                aria-label={`Save station ${station.id}`} onClick={() => handleUpdateStation(station.id)}
                                 className="h-7 w-7 flex items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25 cursor-pointer"
                               >
                                 <Check size={13} />
@@ -604,16 +593,16 @@ export default function SettingsPage() {
                               <div className="flex items-center gap-2">
                                 <span className="text-sm font-bold text-foreground">{station.name}</span>
                                 {!station.isActive && (
-                                  <Badge variant="outline" className="text-[10px] px-1.5 py-0 text-muted-foreground">Inactive</Badge>
+                                  <Badge variant="outline" className="text-xs px-1.5 py-0 text-muted-foreground">Inactive</Badge>
                                 )}
                                 {allMenuItems.length > 0 && (
-                                  <span className="text-[10px] text-muted-foreground font-mono">
+                                  <span className="text-xs text-muted-foreground tabular-nums">
                                     {assignedCount} item{assignedCount !== 1 ? 's' : ''}
                                   </span>
                                 )}
                               </div>
                               {station.description && (
-                                <p className="text-[11px] text-muted-foreground mt-0.5">{station.description}</p>
+                                <p className="text-[13px] text-muted-foreground mt-0.5">{station.description}</p>
                               )}
                             </div>
 
@@ -636,7 +625,7 @@ export default function SettingsPage() {
                               {/* Edit */}
                               <button
                                 type="button"
-                                onClick={() => startEditStation(station)}
+                                aria-label={`Edit station ${station.name}`} onClick={() => startEditStation(station)}
                                 className="h-7 w-7 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer"
                               >
                                 <Pencil size={13} />
@@ -644,7 +633,7 @@ export default function SettingsPage() {
                               {/* Delete */}
                               <button
                                 type="button"
-                                onClick={() => handleDeleteStation(station.id)}
+                                aria-label={`Delete station ${station.name}`} onClick={() => handleDeleteStation(station.id)}
                                 className="h-7 w-7 flex items-center justify-center rounded-lg text-rose-400 hover:bg-rose-500/10 cursor-pointer"
                               >
                                 <Trash2 size={13} />
@@ -662,7 +651,7 @@ export default function SettingsPage() {
                               <UtensilsCrossed size={13} className="text-orange-400" />
                               Assign Menu Items to <span style={{ color: station.color }}>{station.name}</span>
                             </p>
-                            <p className="text-[10px] text-muted-foreground">
+                            <p className="text-sm text-muted-foreground">
                               Checked items will be routed here on orders
                             </p>
                           </div>
@@ -686,7 +675,7 @@ export default function SettingsPage() {
                             <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
                               {Object.entries(itemsByCategory).map(([cat, items]) => (
                                 <div key={cat}>
-                                  <p className="text-[10px] font-black uppercase tracking-wider text-muted-foreground mb-1.5">{cat}</p>
+                                  <p className="text-xs font-semibold text-muted-foreground mb-1.5">{cat}</p>
                                   <div className="space-y-1">
                                     {items.map(item => {
                                       const isAssignedHere = item.kitchenStationId === station.id;
@@ -699,7 +688,7 @@ export default function SettingsPage() {
                                       return (
                                         <div
                                           key={item.id}
-                                          className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-xs transition-all ${
+                                          className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-xs transition-colors ${
                                             isAssignedHere
                                               ? 'border-orange-500/30 bg-orange-500/8'
                                               : 'border-border/40 hover:border-border/80 hover:bg-muted/30'
@@ -710,6 +699,9 @@ export default function SettingsPage() {
                                             <button
                                               type="button"
                                               disabled={isSaving}
+                                              role="checkbox"
+                                              aria-checked={isAssignedHere}
+                                              aria-label={`Assign ${item.name} to ${station.name}`}
                                               onClick={() =>
                                                 handleAssignItem(item, isAssignedHere ? null : station.id)
                                               }
@@ -722,7 +714,7 @@ export default function SettingsPage() {
                                               {isAssignedHere && <Check size={10} />}
                                             </button>
                                             <span className="font-medium text-foreground truncate">{item.name}</span>
-                                            <span className={`text-[10px] px-1 rounded font-bold ${item.isVeg ? 'text-emerald-400' : 'text-rose-400'}`}>
+                                            <span className={`text-xs px-1 rounded font-bold ${item.isVeg ? 'text-emerald-400' : 'text-rose-400'}`}>
                                               {item.isVeg ? 'VEG' : 'NON'}
                                             </span>
                                           </div>
@@ -732,14 +724,14 @@ export default function SettingsPage() {
                                             )}
                                             {isAssignedElsewhere && otherStation && (
                                               <span
-                                                className="text-[10px] font-bold px-1.5 py-0.5 rounded-full"
+                                                className="text-xs font-bold px-1.5 py-0.5 rounded-full"
                                                 style={{ backgroundColor: otherStation.color + '25', color: otherStation.color }}
                                               >
                                                 {otherStation.name}
                                               </span>
                                             )}
                                             {!item.kitchenStationId && (
-                                              <span className="text-[10px] text-muted-foreground">Unassigned</span>
+                                              <span className="text-xs text-muted-foreground">Unassigned</span>
                                             )}
                                           </div>
                                         </div>
@@ -762,10 +754,10 @@ export default function SettingsPage() {
 
             {/* Add new station */}
             <div className="space-y-3">
-              <p className="text-xs font-black uppercase tracking-wider text-foreground">Add New Kitchen Station</p>
+              <p className="text-xs font-semibold text-foreground">Add New Kitchen Station</p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div className="space-y-1">
-                  <label className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">Station Name</label>
+                  <label className="text-xs font-semibold text-muted-foreground">Station Name</label>
                   <Input
                     placeholder="e.g. Juice Bar"
                     value={newStation.name}
@@ -774,7 +766,7 @@ export default function SettingsPage() {
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">Description</label>
+                  <label className="text-xs font-semibold text-muted-foreground">Description</label>
                   <Input
                     placeholder="e.g. Handles all beverages"
                     value={newStation.description}
@@ -783,14 +775,14 @@ export default function SettingsPage() {
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">Color</label>
+                  <label className="text-xs font-semibold text-muted-foreground">Color</label>
                   <div className="flex gap-1.5 items-center h-8">
                     {STATION_COLORS.map(c => (
                       <button
                         key={c}
                         type="button"
                         onClick={() => setNewStation(p => ({ ...p, color: c }))}
-                        className="h-5 w-5 rounded-full border-2 cursor-pointer transition-transform hover:scale-110"
+                        className="h-5 w-5 rounded-full border-2 cursor-pointer transition-transform "
                         style={{
                           backgroundColor: c,
                           borderColor: newStation.color === c ? 'white' : 'transparent',
@@ -825,8 +817,8 @@ export default function SettingsPage() {
                 <Building2 className="w-4 h-4" />
               </div>
               <div>
-                <CardTitle className="text-base font-bold">Floor Section Charges</CardTitle>
-                <CardDescription className="text-xs">
+                <CardTitle className="text-lg font-semibold">Extra charge by seating area</CardTitle>
+                <CardDescription className="text-sm">
                   Automatic surcharges applied when a dine-in table order is created — per floor section (e.g. Bar, Terrace).
                   Any section with no charges listed (e.g. Ground Floor) gets none automatically.
                 </CardDescription>
@@ -847,14 +839,14 @@ export default function SettingsPage() {
                   <div key={section} className="space-y-2">
                     <div className="flex items-center gap-2">
                       <Building2 size={13} className="text-violet-400" />
-                      <span className="text-xs font-black uppercase tracking-wider text-violet-300">{section}</span>
-                      <span className="text-[10px] text-muted-foreground">({charges.length} charge{charges.length !== 1 ? 's' : ''})</span>
+                      <span className="text-xs font-semibold text-violet-300">{section}</span>
+                      <span className="text-xs text-muted-foreground">({charges.length} charge{charges.length !== 1 ? 's' : ''})</span>
                     </div>
                     <div className="space-y-1.5 pl-5">
                       {charges.map(c => (
                         <div
                           key={c.id}
-                          className={`flex items-center justify-between gap-3 p-2.5 rounded-xl border text-xs transition-all ${
+                          className={`flex items-center justify-between gap-3 p-2.5 rounded-xl border text-xs transition-colors ${
                             c.isActive
                               ? 'border-violet-500/30 bg-violet-500/5'
                               : 'border-border/40 bg-muted/20 opacity-60'
@@ -866,13 +858,13 @@ export default function SettingsPage() {
                             {c.isPercent && <Percent size={10} className="text-muted-foreground shrink-0" />}
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
-                            <span className="font-mono font-bold text-violet-300">
+                            <span className="tabular-nums font-bold text-violet-300">
                               {c.isPercent ? `${c.amount}%` : `₹${Number(c.amount).toFixed(2)}`}
                             </span>
                             <button
                               type="button"
                               onClick={() => handleToggleCharge(c)}
-                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full border cursor-pointer transition-colors ${
+                              className={`text-xs font-bold px-2 py-0.5 rounded-full border cursor-pointer transition-colors ${
                                 c.isActive
                                   ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/25'
                                   : 'bg-muted border-border text-muted-foreground hover:bg-muted/80'
@@ -882,7 +874,7 @@ export default function SettingsPage() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleDeleteCharge(c.id)}
+                              aria-label={`Delete charge ${c.label}`} onClick={() => handleDeleteCharge(c.id)}
                               className="h-6 w-6 flex items-center justify-center rounded-lg text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
                               title="Delete charge"
                             >
@@ -901,10 +893,10 @@ export default function SettingsPage() {
 
             {/* Add new charge form */}
             <div className="space-y-3">
-              <p className="text-xs font-black uppercase tracking-wider text-foreground">Add New Charge</p>
+              <p className="text-xs font-semibold text-foreground">Add New Charge</p>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <div className="space-y-1">
-                  <label className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">Floor Section</label>
+                  <label className="text-xs font-semibold text-muted-foreground">Floor Section</label>
                   {floorSections.length > 0 ? (
                     <select
                       value={newCharge.floorSection}
@@ -923,7 +915,7 @@ export default function SettingsPage() {
                   )}
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">Charge Label</label>
+                  <label className="text-xs font-semibold text-muted-foreground">Charge Label</label>
                   <Input
                     placeholder="e.g. Cover Charge"
                     value={newCharge.label}
@@ -932,23 +924,23 @@ export default function SettingsPage() {
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
+                  <label className="text-xs font-semibold text-muted-foreground">
                     Amount ({newCharge.isPercent ? '%' : '₹'})
                   </label>
                   <Input
                     type="number" min="0" step="0.5" placeholder="50"
                     value={newCharge.amount}
                     onChange={e => setNewCharge(p => ({ ...p, amount: e.target.value }))}
-                    className="h-8 text-xs font-mono"
+                    className="h-8 text-xs tabular-nums"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">Type</label>
+                  <label className="text-xs font-semibold text-muted-foreground">Type</label>
                   <div className="flex gap-1.5 pt-1">
                     <button
                       type="button"
                       onClick={() => setNewCharge(p => ({ ...p, isPercent: false }))}
-                      className={`flex-1 h-8 rounded-lg text-xs font-bold border cursor-pointer transition-all ${
+                      className={`flex-1 h-8 rounded-lg text-xs font-bold border cursor-pointer transition-colors ${
                         !newCharge.isPercent
                           ? 'bg-violet-500/20 border-violet-500/40 text-violet-300'
                           : 'border-border text-muted-foreground hover:bg-muted'
@@ -959,7 +951,7 @@ export default function SettingsPage() {
                     <button
                       type="button"
                       onClick={() => setNewCharge(p => ({ ...p, isPercent: true }))}
-                      className={`flex-1 h-8 rounded-lg text-xs font-bold border cursor-pointer transition-all ${
+                      className={`flex-1 h-8 rounded-lg text-xs font-bold border cursor-pointer transition-colors ${
                         newCharge.isPercent
                           ? 'bg-violet-500/20 border-violet-500/40 text-violet-300'
                           : 'border-border text-muted-foreground hover:bg-muted'
@@ -1066,7 +1058,7 @@ function MenuDataCard() {
       setImportResult(res);
       toast.success(`Imported ${res.itemsCreated} items across ${res.categoriesCreated} categories!`);
     } catch (err: any) {
-      setImportError(err?.response?.data?.message || 'Import failed');
+      setImportError(err instanceof Error ? err.message : 'Import failed');
       toast.error('Menu import failed');
     } finally {
       setImporting(false);
@@ -1083,7 +1075,7 @@ function MenuDataCard() {
       toast.success('All demo menu data cleared. Ready for your real menu!');
       setConfirmReset(false);
     } catch (err: any) {
-      toast.error(err?.response?.data?.message || 'Reset failed');
+      toast.error(err instanceof Error ? err.message : 'Reset failed');
     } finally {
       setResetting(false);
     }
@@ -1097,8 +1089,8 @@ function MenuDataCard() {
             <FileSpreadsheet className="h-5 w-5 text-amber-400" />
           </div>
           <div>
-            <CardTitle className="text-base font-black text-foreground">Menu Data Management</CardTitle>
-            <CardDescription className="text-xs">
+            <CardTitle className="text-base font-semibold text-foreground">Menu import and reset</CardTitle>
+            <CardDescription className="text-sm">
               Import your real menu from a CSV file, or clear all demo items before going live.
             </CardDescription>
           </div>
@@ -1115,10 +1107,10 @@ function MenuDataCard() {
 
           <div className="p-3 rounded-xl bg-muted/40 border border-border text-xs text-muted-foreground space-y-1">
             <p className="font-bold text-foreground">Required CSV columns:</p>
-            <code className="block font-mono text-[11px] text-primary">
+            <code className="block tabular-nums text-[13px] text-primary">
               category, name, price, description, isveg, preparationtime
             </code>
-            <p className="text-[10px]">
+            <p className="text-xs">
               <span className="font-bold">category</span>, <span className="font-bold">name</span>, and{' '}
               <span className="font-bold">price</span> are required. Others are optional.{' '}
               isveg: true/false. preparationtime: minutes (default 10).
@@ -1135,7 +1127,7 @@ function MenuDataCard() {
           {importResult && (
             <div className="flex items-center gap-2 p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-400">
               <Check className="h-4 w-4 shrink-0" />
-              ✅ {importResult.itemsCreated} items imported across {importResult.categoriesCreated} categories.
+              {importResult.itemsCreated} dishes added in {importResult.categoriesCreated} groups
             </div>
           )}
 
@@ -1166,7 +1158,7 @@ function MenuDataCard() {
             <Trash2 className="h-4 w-4 text-red-400" />
             <span className="text-sm font-bold text-foreground">Reset Demo Menu</span>
           </div>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-sm text-muted-foreground">
             Permanently deletes <span className="font-bold text-foreground">all menu items and categories</span>.
             Orders, payments, and table data are kept. Use this before going live with your real menu.
           </p>
@@ -1187,7 +1179,7 @@ function MenuDataCard() {
             >
               {resetting
                 ? <><RefreshCw className="h-4 w-4 animate-spin" /> Clearing...</>
-                : <><Trash2 className="h-4 w-4" /> {confirmReset ? '⚠️ Confirm — Delete All Menu Data' : 'Reset All Demo Menu Data'}</>
+                : <><Trash2 className="h-4 w-4" /> {confirmReset ? 'Confirm — Delete All Menu Data' : 'Reset All Demo Menu Data'}</>
               }
             </Button>
             {confirmReset && !resetting && (
@@ -1212,15 +1204,26 @@ function MobileServerCard() {
   const [serverUrl, setServerUrl] = useState(() => localStorage.getItem('pos_server_url') ?? '');
   const [saved, setSaved] = useState(false);
 
-  const handleSave = () => {
-    const url = serverUrl.trim().replace(/\/$/, '');
-    if (url) {
-      localStorage.setItem('pos_server_url', url);
-    } else {
-      localStorage.removeItem('pos_server_url');
+  const handleSave = async () => {
+    try {
+      const url = serverUrl.trim() ? validateServerUrl(serverUrl) : '';
+      if (url) {
+        const response = await fetch(`${url}/health`, { signal: AbortSignal.timeout(8000) });
+        const health = await response.json();
+        if (!response.ok || health.status !== 'ok') throw new Error('Restaurant server is not ready');
+      }
+      const previous = localStorage.getItem('pos_server_url') || '';
+      if (url) localStorage.setItem('pos_server_url', url);
+      else localStorage.removeItem('pos_server_url');
+      setSaved(true);
+      if (url !== previous) {
+        clearTokens();
+        window.location.reload();
+      }
+      setTimeout(() => setSaved(false), 2000);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not connect to restaurant server');
     }
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
   };
 
   // Only show on mobile (Capacitor) or if user explicitly has a custom URL set
@@ -1234,7 +1237,7 @@ function MobileServerCard() {
             <Smartphone size={18} className="text-sky-400" />
           </div>
           <div>
-            <CardTitle className="text-base font-bold">App Server Connection</CardTitle>
+            <CardTitle className="text-lg font-semibold">Connection to the main computer</CardTitle>
             <CardDescription className="text-xs mt-0.5">
               Configure the API server URL for this device
             </CardDescription>
@@ -1243,7 +1246,7 @@ function MobileServerCard() {
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="space-y-1.5">
-          <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-2">
+          <label className="text-xs font-bold text-muted-foreground flex items-center gap-2">
             <Server size={12} /> API Server URL
           </label>
           <div className="flex gap-2">
@@ -1251,18 +1254,18 @@ function MobileServerCard() {
               value={serverUrl}
               onChange={e => setServerUrl(e.target.value)}
               placeholder="http://192.168.1.100:4000"
-              className="font-mono text-sm"
+              className="tabular-nums text-sm"
             />
             <Button onClick={handleSave} className="gap-2 font-bold shrink-0 cursor-pointer">
               {saved ? <Check size={14} /> : <Save size={14} />}
               {saved ? 'Saved!' : 'Save'}
             </Button>
           </div>
-          <p className="text-xs text-muted-foreground">
-            Current: <span className="font-mono font-semibold">{getApiBaseUrl()}</span>
+          <p className="text-sm text-muted-foreground">
+            Current: <span className="tabular-nums font-semibold">{getApiBaseUrl()}</span>
           </p>
-          <p className="text-xs text-muted-foreground">
-            Leave blank to use the default. For Android emulator use <span className="font-mono">http://10.0.2.2:4000</span>
+          <p className="text-sm text-muted-foreground">
+            Leave blank to use the default. For Android emulator use <span className="tabular-nums">http://10.0.2.2:4000</span>
           </p>
         </div>
       </CardContent>
@@ -1298,7 +1301,7 @@ function LicenseInfoCard() {
             <ShieldCheck size={18} className="text-emerald-400" />
           </div>
           <div>
-            <CardTitle className="text-base font-bold">License Information</CardTitle>
+            <CardTitle className="text-lg font-semibold">Licence</CardTitle>
             <CardDescription className="text-xs mt-0.5">Your software license details</CardDescription>
           </div>
         </div>
@@ -1308,15 +1311,15 @@ function LicenseInfoCard() {
           <div className="space-y-3 text-sm">
             <div className="grid grid-cols-2 gap-x-6 gap-y-2">
               <div>
-                <p className="text-xs text-muted-foreground font-semibold uppercase tracking-wider">Restaurant</p>
+                <p className="text-xs text-muted-foreground font-semibold">Restaurant</p>
                 <p className="font-semibold mt-0.5">{license.restaurantName}</p>
               </div>
               <div>
-                <p className="text-xs text-muted-foreground font-semibold uppercase tracking-wider">License ID</p>
-                <p className="font-mono font-semibold mt-0.5">{license.licenseId}</p>
+                <p className="text-xs text-muted-foreground font-semibold">License ID</p>
+                <p className="tabular-nums font-semibold mt-0.5">{license.licenseId}</p>
               </div>
               <div>
-                <p className="text-xs text-muted-foreground font-semibold uppercase tracking-wider">Expires</p>
+                <p className="text-xs text-muted-foreground font-semibold">Expires</p>
                 <p className="font-semibold mt-0.5">
                   {license.expiresAt
                     ? `${license.expiresAt} (${daysRemaining ?? '?'} days left)`
@@ -1324,12 +1327,12 @@ function LicenseInfoCard() {
                 </p>
               </div>
               <div>
-                <p className="text-xs text-muted-foreground font-semibold uppercase tracking-wider">Terminals</p>
+                <p className="text-xs text-muted-foreground font-semibold">Terminals</p>
                 <p className="font-semibold mt-0.5">{license.maxDevices}</p>
               </div>
             </div>
             <div>
-              <p className="text-xs text-muted-foreground font-semibold uppercase tracking-wider mb-1.5">Features</p>
+              <p className="text-xs text-muted-foreground font-semibold mb-1.5">Features</p>
               <div className="flex flex-wrap gap-1.5">
                 {license.features.map(f => (
                   <span key={f} className="text-xs bg-primary/15 text-primary px-2.5 py-1 rounded-lg font-bold capitalize">

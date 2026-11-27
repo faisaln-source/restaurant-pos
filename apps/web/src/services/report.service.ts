@@ -83,7 +83,7 @@ export interface DailyStat {
   topItems: { name: string; qty: number }[];
   byType: { DINE_IN: number; TAKEAWAY: number; DELIVERY: number };
   byStatus: Record<string, number>;
-  byPaymentMethod: { CASH: number; CARD: number; UPI: number };
+  byPaymentMethod: { CASH: number; CARD: number; UPI: number; WALLET: number; SPLIT: number };
 }
 
 /** Returns YYYY-MM-DD in LOCAL time (avoids UTC-midnight offset bugs for IST etc) */
@@ -103,7 +103,7 @@ export function computeHourlyStats(orders: Order[] = []): HourlyStat[] {
   }
 
   for (const o of (orders ?? [])) {
-    if (o.status === 'CANCELLED') continue;
+    if (['CANCELLED', 'VOIDED'].includes(o.status)) continue;
     const date = o.createdAt ? new Date(o.createdAt) : new Date();
     const h = date.getHours();
     if (hoursMap.has(h)) {
@@ -158,7 +158,7 @@ export function computeDailyStats(
     if (!dayMap.has(date)) dayMap.set(date, { orders: [], revenue: 0 });
     const entry = dayMap.get(date)!;
     entry.orders.push(o);
-    if (o.status !== 'CANCELLED') entry.revenue += Number(o.totalAmount ?? 0);
+    if (!['CANCELLED', 'VOIDED'].includes(o.status)) entry.revenue += Number(o.totalAmount ?? 0);
   }
 
   const paymentByOrder = new Map<string, Payment>();
@@ -168,10 +168,10 @@ export function computeDailyStats(
 
   const stats: DailyStat[] = [];
   for (const [date, { orders: dayOrders, revenue }] of dayMap) {
-    const nonCancelled = dayOrders.filter(o => o.status !== 'CANCELLED');
+    const nonCancelled = dayOrders.filter(o => !['CANCELLED', 'VOIDED'].includes(o.status));
     const byType = { DINE_IN: 0, TAKEAWAY: 0, DELIVERY: 0 };
     const byStatus: Record<string, number> = {};
-    const byPaymentMethod = { CASH: 0, CARD: 0, UPI: 0 };
+    const byPaymentMethod = { CASH: 0, CARD: 0, UPI: 0, WALLET: 0, SPLIT: 0 };
     const itemCounts = new Map<string, number>();
 
     for (const o of dayOrders) {
@@ -179,6 +179,7 @@ export function computeDailyStats(
       byStatus[o.status] = (byStatus[o.status] ?? 0) + 1;
 
       for (const item of o.items ?? []) {
+        if (['CANCELLED', 'VOIDED'].includes(o.status) || item.status === 'CANCELLED') continue;
         itemCounts.set(item.menuItemName, (itemCounts.get(item.menuItemName) ?? 0) + Number(item.quantity ?? 1));
       }
 
@@ -217,7 +218,7 @@ export interface SummaryStats {
   cancelledOrders: number;
   topItems: { name: string; qty: number }[];
   ordersByType: { DINE_IN: number; TAKEAWAY: number; DELIVERY: number };
-  paymentBreakdown: { CASH: number; CARD: number; UPI: number };
+  paymentBreakdown: { CASH: number; CARD: number; UPI: number; WALLET: number; SPLIT: number };
   dailyStats: DailyStat[];
   hourlyStats: HourlyStat[];
 }
@@ -232,16 +233,17 @@ export function computeSummary(
   const safePayments = payments ?? [];
   const dailyStats = computeDailyStats(safeOrders, safePayments, from, to);
   const hourlyStats = computeHourlyStats(safeOrders);
-  const nonCancelled = safeOrders.filter(o => o.status !== 'CANCELLED');
+  const nonCancelled = safeOrders.filter(o => !['CANCELLED', 'VOIDED'].includes(o.status));
   const totalRevenue = nonCancelled.reduce((s, o) => s + Number(o.totalAmount ?? 0), 0);
 
   const ordersByType = { DINE_IN: 0, TAKEAWAY: 0, DELIVERY: 0 };
-  const paymentBreakdown = { CASH: 0, CARD: 0, UPI: 0 };
+  const paymentBreakdown = { CASH: 0, CARD: 0, UPI: 0, WALLET: 0, SPLIT: 0 };
   const itemCounts = new Map<string, number>();
 
   for (const o of safeOrders) {
     if (o.type in ordersByType) ordersByType[o.type as keyof typeof ordersByType]++;
     for (const item of o.items ?? []) {
+      if (['CANCELLED', 'VOIDED'].includes(o.status) || item.status === 'CANCELLED') continue;
       itemCounts.set(item.menuItemName, (itemCounts.get(item.menuItemName) ?? 0) + Number(item.quantity ?? 1));
     }
   }
@@ -262,7 +264,7 @@ export function computeSummary(
     totalRevenue: Number(totalRevenue) || 0,
     avgOrderValue: nonCancelled.length > 0 ? (Number(totalRevenue) || 0) / nonCancelled.length : 0,
     completedOrders: safeOrders.filter(o => o.status === 'COMPLETED').length,
-    cancelledOrders: safeOrders.filter(o => o.status === 'CANCELLED').length,
+    cancelledOrders: safeOrders.filter(o => ['CANCELLED', 'VOIDED'].includes(o.status)).length,
     topItems,
     ordersByType,
     paymentBreakdown,

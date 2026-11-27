@@ -53,3 +53,4 @@ BEGIN
             FOREIGN KEY ("kitchen_station_id") REFERENCES "kitchen_stations"("id") ON DELETE SET NULL ON UPDATE CASCADE;
     END IF;
 END $$;
+

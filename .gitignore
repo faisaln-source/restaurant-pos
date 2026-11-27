@@ -1,4 +1,9 @@
 node_modules/
+.build-tools/
+packages/license/windows/target/
+**/license-secret.txt
+*.keystore
+*.jks
 dist/
 .env
 .env.local
@@ -30,3 +35,7 @@ apps/desktop/api-launcher/target/
 
 # Portable PostgreSQL bundle (downloaded by apps/desktop/scripts/download-pg.js)
 apps/desktop/src-tauri/pg-bundle/
+
+# Local-only: client deliverables and per-install secrets
+output/
+apps/desktop/src-tauri/api-bundle/app-config.json

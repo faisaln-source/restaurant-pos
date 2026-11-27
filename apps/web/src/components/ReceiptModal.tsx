@@ -7,7 +7,10 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
 import type { Order, Payment } from '../lib/types';
-import { shareOrderOnWhatsApp } from '../lib/kitchenTicket';
+import { normalizePayment } from '../services/payment.service';
+import { escapeHtml, shareOrderOnWhatsApp } from '../lib/kitchenTicket';
+import { savedPrinter, printSavedHtml } from '../lib/printer';
+import toast from 'react-hot-toast';
 
 interface Props {
   order: Order;
@@ -15,11 +18,12 @@ interface Props {
   onClose: () => void;
 }
 
-export default function ReceiptModal({ order, payment, onClose }: Props) {
+export default function ReceiptModal({ order, payment: rawPayment, onClose }: Props) {
+  const payment = rawPayment ? normalizePayment(rawPayment) : rawPayment;
   const now = new Date();
   const orderDate = order.createdAt ? new Date(order.createdAt) : now;
-  const [phoneInput, setPhoneInput] = useState(false);
-  const [phone, setPhone] = useState('');
+  const [phone, setPhone] = useState(order.customerPhone ?? '');
+  const [sharing, setSharing] = useState(false);
 
   const savedSettings = (() => {
     try {
@@ -32,22 +36,27 @@ export default function ReceiptModal({ order, payment, onClose }: Props) {
   const restPhone = savedSettings.phone || '';
 
   const handleShare = async () => {
-    if (!phoneInput) { setPhoneInput(true); return; }
-    await shareOrderOnWhatsApp(order, phone.trim(), restName, payment);
-    setPhoneInput(false);
-    setPhone('');
+    if (sharing) return;
+    let number = phone.replace(/\D/g, '');
+    if (number.length === 10) number = `91${number}`;
+    if (!/^[1-9]\d{9,14}$/.test(number)) {
+      toast.error('Enter a valid WhatsApp number with country code.');
+      return;
+    }
+    setSharing(true);
+    try {
+      await shareOrderOnWhatsApp(order, number, restName, payment);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not open WhatsApp with the bill.');
+    } finally {
+      setSharing(false);
+    }
   };
 
   const handlePrint = () => {
-    const printWin = window.open('', '_blank', 'width=794,height=1123');
-    if (!printWin) {
-      alert('Pop-up blocked — please allow pop-ups to print receipts.');
-      return;
-    }
-
     const taxLabel = order.taxRate ? `${order.taxRate}%` : '';
 
-    printWin.document.write(`
+    const html = `
       <!DOCTYPE html>
       <html>
         <head>
@@ -148,9 +157,9 @@ export default function ReceiptModal({ order, payment, onClose }: Props) {
         </head>
         <body>
           <div class="header">
-            <div class="shop-name">RESTRO POS</div>
-            <div class="shop-sub">Restaurant &amp; Bar</div>
-            <div class="shop-addr">123 Food Street, City &bull; +91 98765 43210 &bull; GSTIN: 29AABCU9603R1ZX</div>
+            <div class="shop-name">${escapeHtml(restName)}</div>
+            <div class="shop-sub">${escapeHtml(restAddress)}</div>
+            ${restPhone ? `<div class="shop-addr">${escapeHtml(restPhone)}</div>` : ''}
           </div>
 
           <hr class="sep-solid" />
@@ -170,17 +179,17 @@ export default function ReceiptModal({ order, payment, onClose }: Props) {
 
             ${order.tableName ? `
             <span class="meta-label">Table</span>
-            <span class="meta-value">${order.tableName}</span>
+            <span class="meta-value">${escapeHtml(order.tableName)}</span>
             ` : ''}
 
             ${order.userName ? `
             <span class="meta-label">Server</span>
-            <span class="meta-value">${order.userName}</span>
+            <span class="meta-value">${escapeHtml(order.userName)}</span>
             ` : ''}
 
             ${order.customerName ? `
             <span class="meta-label">Customer</span>
-            <span class="meta-value">${order.customerName}</span>
+            <span class="meta-value">${escapeHtml(order.customerName)}</span>
             ` : ''}
           </div>
 
@@ -194,7 +203,7 @@ export default function ReceiptModal({ order, payment, onClose }: Props) {
 
           ${order.items.map(item => `
             <div class="item-row">
-              <span class="item-name">${item.menuItemName}</span>
+              <span class="item-name">${escapeHtml(item.menuItemName)}${item.isParcel ? ' (parcel)' : ''}</span>
               <span class="item-qty">&times;${item.quantity}</span>
               <span class="item-amt">&#8377;${item.totalPrice.toFixed(2)}</span>
             </div>
@@ -211,6 +220,7 @@ export default function ReceiptModal({ order, payment, onClose }: Props) {
               <span class="total-label">GST / Tax${taxLabel ? ` (${taxLabel})` : ''}</span>
               <span class="total-value">&#8377;${order.taxAmount.toFixed(2)}</span>
             </div>
+            ${order.extraCharges > 0 ? `<div class="total-row"><span class="total-label">Extra Charges</span><span class="total-value">&#8377;${order.extraCharges.toFixed(2)}</span></div>` : ''}
             ${order.discountAmount > 0 ? `
             <div class="total-row">
               <span class="total-label">Discount</span>
@@ -223,7 +233,7 @@ export default function ReceiptModal({ order, payment, onClose }: Props) {
             </div>` : ''}
             <div class="grand-row">
               <span>TOTAL</span>
-              <span class="grand-amount">&#8377;${(payment?.amount ?? order.totalAmount).toFixed(2)}</span>
+              <span class="grand-amount">&#8377;${(order.totalAmount + (payment?.tip ?? 0)).toFixed(2)}</span>
             </div>
           </div>
 
@@ -246,7 +256,7 @@ export default function ReceiptModal({ order, payment, onClose }: Props) {
             ${payment.reference ? `
             <div class="payment-row">
               <span class="payment-label">Reference</span>
-              <span class="total-value" style="font-size:11px">${payment.reference}</span>
+              <span class="total-value" style="font-size:11px">${escapeHtml(payment.reference)}</span>
             </div>` : ''}
           </div>
           ` : ''}
@@ -262,11 +272,11 @@ export default function ReceiptModal({ order, payment, onClose }: Props) {
               window.print();
               window.onafterprint = function() { window.close(); };
             };
-          <\/script>
+          </script>
         </body>
       </html>
-    `);
-    printWin.document.close();
+    `;
+    void printSavedHtml(html).catch(error => toast.error(error.message || 'Could not submit receipt'));
   };
 
   const handleDownload = () => {
@@ -294,7 +304,7 @@ export default function ReceiptModal({ order, payment, onClose }: Props) {
     for (const item of order.items) {
       lines.push(
         padRow(
-          truncStr(item.menuItemName, 22),
+          truncStr(item.menuItemName + (item.isParcel ? ' (P)' : ''), 22),
           `x${item.quantity}`,
           `₹${item.totalPrice.toFixed(2)}`,
           w
@@ -305,11 +315,12 @@ export default function ReceiptModal({ order, payment, onClose }: Props) {
     lines.push(sep);
     lines.push(padRow('Subtotal', '', `₹${order.subtotal.toFixed(2)}`, w));
     lines.push(padRow(`Tax (${order.taxRate}%)`, '', `₹${order.taxAmount.toFixed(2)}`, w));
+    if (order.extraCharges > 0) lines.push(padRow('Extra Charges', '', `₹${order.extraCharges.toFixed(2)}`, w));
     if (payment && payment.tip > 0) {
       lines.push(padRow('Tip', '', `₹${payment.tip.toFixed(2)}`, w));
     }
     lines.push(dsep);
-    lines.push(padRow('TOTAL', '', `₹${(payment?.amount ?? order.totalAmount).toFixed(2)}`, w));
+    lines.push(padRow('TOTAL', '', `₹${(order.totalAmount + (payment?.tip ?? 0)).toFixed(2)}`, w));
     lines.push(dsep);
     if (payment) {
       lines.push(`Paid by: ${payment.method}`);
@@ -317,7 +328,7 @@ export default function ReceiptModal({ order, payment, onClose }: Props) {
     }
     lines.push('');
     lines.push(center('Thank you for dining!', w));
-    lines.push(center('Please visit again ❤️', w));
+    lines.push(center('Thank you, please visit again', w));
 
     const text = lines.join('\n');
     const blob = new Blob([text], { type: 'text/plain' });
@@ -343,19 +354,19 @@ export default function ReceiptModal({ order, payment, onClose }: Props) {
         <div className="p-5 overflow-y-auto max-h-[70vh]">
           <div
             id="receipt-print-area"
-            className="p-6 rounded-lg bg-card border border-border/80 shadow-inner font-mono text-xs text-foreground space-y-4"
+            className="p-6 rounded-lg bg-card border border-border/80 shadow-inner tabular-nums text-xs text-foreground space-y-4"
           >
             {/* Header */}
             <div className="text-center space-y-0.5">
-              <h3 className="text-base font-black tracking-widest uppercase">{restName}</h3>
-              <p className="text-[11px] text-muted-foreground">{restAddress}</p>
-              {restPhone && <p className="text-[10px] text-muted-foreground">Tel: {restPhone}</p>}
+              <h3 className="text-base font-semibold uppercase">{restName}</h3>
+              <p className="text-[13px] text-muted-foreground">{restAddress}</p>
+              {restPhone && <p className="text-xs text-muted-foreground">Tel: {restPhone}</p>}
             </div>
 
             <Separator className="border-dashed" />
 
             {/* Order meta */}
-            <div className="space-y-1 text-[11px]">
+            <div className="space-y-1 text-[13px]">
               <div className="flex justify-between">
                 <span>Order #{order.orderNumber}</span>
                 <span>{orderDate.toLocaleDateString('en-IN')}</span>
@@ -381,14 +392,14 @@ export default function ReceiptModal({ order, payment, onClose }: Props) {
 
             {/* Item list */}
             <div className="space-y-1.5">
-              <div className="flex justify-between font-bold text-[11px] pb-1 border-b border-border/40">
+              <div className="flex justify-between font-bold text-[13px] pb-1 border-b border-border/40">
                 <span>ITEM</span>
                 <span>QTY</span>
                 <span className="text-right">AMT</span>
               </div>
               {order.items.map(item => (
-                <div key={item.id} className="flex justify-between text-[11px]">
-                  <span className="truncate flex-1 pr-2">{item.menuItemName}</span>
+                <div key={item.id} className="flex justify-between text-[13px]">
+                  <span className="truncate flex-1 pr-2">{item.menuItemName}{item.isParcel ? ' (parcel)' : ''}</span>
                   <span className="w-8 text-center text-muted-foreground">×{item.quantity}</span>
                   <span className="w-16 text-right font-medium">₹{item.totalPrice.toFixed(2)}</span>
                 </div>
@@ -398,7 +409,7 @@ export default function ReceiptModal({ order, payment, onClose }: Props) {
             <Separator className="border-dashed" />
 
             {/* Totals */}
-            <div className="space-y-1 text-[11px]">
+            <div className="space-y-1 text-[13px]">
               <div className="flex justify-between text-muted-foreground">
                 <span>Subtotal</span>
                 <span>₹{order.subtotal.toFixed(2)}</span>
@@ -407,6 +418,9 @@ export default function ReceiptModal({ order, payment, onClose }: Props) {
                 <span>Tax ({order.taxRate}%)</span>
                 <span>₹{order.taxAmount.toFixed(2)}</span>
               </div>
+              {order.extraCharges > 0 && <div className="flex justify-between text-muted-foreground">
+                <span>Extra Charges</span><span>₹{order.extraCharges.toFixed(2)}</span>
+              </div>}
               {order.discountAmount > 0 && (
                 <div className="flex justify-between text-emerald-400">
                   <span>Discount</span>
@@ -419,20 +433,20 @@ export default function ReceiptModal({ order, payment, onClose }: Props) {
                   <span>₹{payment.tip.toFixed(2)}</span>
                 </div>
               )}
-              <div className="flex justify-between font-black text-sm pt-1.5 border-t border-border/40 text-foreground">
+              <div className="flex justify-between font-semibold text-sm pt-1.5 border-t border-border/40 text-foreground">
                 <span>TOTAL</span>
-                <span className="text-primary">₹{(payment?.amount ?? order.totalAmount).toFixed(2)}</span>
+                <span className="text-primary">₹{(order.totalAmount + (payment?.tip ?? 0)).toFixed(2)}</span>
               </div>
             </div>
 
             {payment && (
-              <div className="pt-2 border-t border-border/40 text-[11px] text-muted-foreground space-y-0.5">
+              <div className="pt-2 border-t border-border/40 text-[13px] text-muted-foreground space-y-0.5">
                 <div className="flex justify-between">
                   <span>Method: {payment.method}</span>
                   <span className="text-emerald-400 font-semibold">{payment.status}</span>
                 </div>
                 {payment.reference && (
-                  <div className="flex justify-between text-[10px]">
+                  <div className="flex justify-between text-xs">
                     <span>Ref:</span>
                     <span className="truncate max-w-[180px]">{payment.reference}</span>
                   </div>
@@ -442,17 +456,16 @@ export default function ReceiptModal({ order, payment, onClose }: Props) {
 
             <Separator className="border-dashed" />
 
-            <div className="text-center text-[10px] text-muted-foreground space-y-0.5 pt-1">
+            <div className="text-center text-xs text-muted-foreground space-y-0.5 pt-1">
               <p className="font-bold text-foreground">Thank you for dining with us!</p>
-              <p>Please visit again ❤️</p>
-              <p className="pt-1 text-[9px] text-muted-foreground/60">Powered by RestoPOS</p>
+              <p>Thank you, please visit again</p>
+              <p className="pt-1 text-xs text-muted-foreground/60">Powered by RestoPOS</p>
             </div>
           </div>
         </div>
 
         {/* Modal Actions */}
         <div className="p-4 pt-2 border-t border-border/50 flex flex-col gap-2">
-          {phoneInput && (
             <div className="flex gap-2">
               <Input
                 autoFocus
@@ -460,27 +473,20 @@ export default function ReceiptModal({ order, payment, onClose }: Props) {
                 placeholder="Customer WhatsApp number (e.g. 9876543210)"
                 value={phone}
                 onChange={e => setPhone(e.target.value)}
-                onKeyDown={e => e.key === 'Enter' && handleShare()}
+                aria-label="Customer WhatsApp number"
+                onKeyDown={e => { if (e.key === 'Enter') void handleShare(); }}
                 className="flex-1 h-9 text-xs"
               />
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-9 px-3 text-xs"
-                onClick={() => { setPhoneInput(false); setPhone(''); }}
-              >
-                Cancel
-              </Button>
             </div>
-          )}
           <div className="flex gap-2">
             <Button
               variant="outline"
-              className="flex-1 gap-2 text-xs font-semibold bg-[#25D366]/10 border-[#25D366]/40 text-[#25D366] hover:bg-[#25D366]/20 hover:text-[#25D366]"
+              className="flex-1 min-h-10 h-auto gap-2 px-3 py-2 text-xs font-semibold bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700 hover:text-white"
               onClick={handleShare}
+              disabled={sharing}
             >
               <MessageCircle className="w-3.5 h-3.5" />
-              {phoneInput ? 'Send to WhatsApp' : 'Share on WhatsApp'}
+              {sharing ? 'Opening WhatsApp…' : 'Send to WhatsApp'}
             </Button>
             <Button
               className="flex-1 gap-2 text-xs font-semibold"
@@ -489,6 +495,7 @@ export default function ReceiptModal({ order, payment, onClose }: Props) {
               <Printer className="w-3.5 h-3.5" /> Print
             </Button>
           </div>
+          <p className="text-xs text-muted-foreground">Opens this number’s WhatsApp chat with the full text bill ready. Press Send in WhatsApp. For a 10-digit Indian number, +91 is added automatically.</p>
         </div>
       </DialogContent>
     </Dialog>

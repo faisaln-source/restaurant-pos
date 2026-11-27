@@ -1,4 +1,24 @@
 import { Request, Response } from 'express';
+import prisma from '../../lib/prisma';
+import bcrypt from 'bcryptjs';
+import { conflict } from '../../lib/errors';
+import { z } from 'zod';
+
+export async function setupStatus(_req: Request, res: Response) {
+  res.json({ success: true, data: { required: (await prisma.user.count()) === 0 } });
+}
+
+export async function setupAdmin(req: Request, res: Response) {
+  const input = registerSchema.extend({ pin: z.string().regex(/^\d{4}$/) }).parse(req.body);
+  const passwordHash = await bcrypt.hash(input.password, 12);
+  const pin = await bcrypt.hash(input.pin, 12);
+  await prisma.$transaction(async tx => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(734201)`;
+    if (await tx.user.count() !== 0) throw conflict('Initial setup is already complete. Sign in with your admin account.');
+    await tx.user.create({ data: { name: input.name, email: input.email, passwordHash, pin, role: 'ADMIN' } });
+  });
+  res.status(201).json({ success: true, data: { created: true } });
+}
 import * as authService from './auth.service';
 import {
   registerSchema,
@@ -10,7 +30,9 @@ import {
 
 export async function register(req: Request, res: Response) {
   const input = registerSchema.parse(req.body);
-  const user = await authService.register(input);
+  // Public registration must never be able to mint privileged accounts.
+  // Administrators create staff (including elevated roles) through /api/staff.
+  const user = await authService.register({ ...input, role: 'WAITER' });
   res.status(201).json({ success: true, data: user });
 }
 

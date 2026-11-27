@@ -2,8 +2,8 @@ import { useState, useEffect, FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ChefHat, Eye, EyeOff, Lock, Mail, KeyRound,
-  Sparkles, AlertCircle, Shield, UtensilsCrossed,
-  Receipt, ArrowRight, Delete, Clock, CheckCircle2,
+  AlertCircle,
+  ArrowRight, Delete, Clock, CheckCircle2, Cable,
 } from 'lucide-react';
 import { loginWithEmail, loginWithPin } from '../services/auth.service';
 import { useAuthStore } from '../store/authStore';
@@ -12,61 +12,36 @@ import { Card } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogTrigger, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import toast from 'react-hot-toast';
+import api from '../lib/api';
+import { getServerUrl, validateServerUrl } from '../lib/server';
+import { MobileDevicePairing } from '../components/DevicePairing';
+import { Capacitor } from '@capacitor/core';
+import { checkRestaurantConnection, restaurantJson } from '../lib/restaurantConnection';
 
-interface DemoAccount {
-  role: 'Admin' | 'Cashier' | 'Waiter' | 'Kitchen';
-  name: string;
-  email: string;
-  pass: string;
-  pin: string;
-  icon: typeof Shield;
-  desc: string;
-  badgeStyle: string;
+function ServerConnection() {
+  const [url, setUrl] = useState(getServerUrl);
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  return <details className="text-sm"><summary className="cursor-pointer py-2">Connect to restaurant computer</summary>
+    <form className="flex flex-col items-start gap-4 pt-3" onSubmit={async e => {
+      e.preventDefault(); setBusy(true); setMessage('');
+      try {
+        const server = validateServerUrl(url);
+        await checkRestaurantConnection(server);
+        localStorage.setItem('pos_server_url', server);
+        localStorage.removeItem('pos_refresh_token');
+        window.location.reload();
+      } catch (err) { setMessage(err instanceof Error ? err.message : 'Connection failed'); }
+      finally { setBusy(false); }
+    }}>
+      <label className="flex w-full flex-col gap-2">Restaurant server address<Input type="url" required placeholder="http://192.168.1.10:4000" value={url} onChange={e => setUrl(e.target.value)} /></label>
+      <Button className="min-h-11" disabled={busy} type="submit">{busy ? 'Connecting…' : 'Connect'}</Button>
+      {message && <p role="alert">{message}</p>}
+    </form>
+  </details>;
 }
-
-const DEMO_ACCOUNTS: DemoAccount[] = [
-  {
-    role: 'Admin',
-    name: 'Alex Johnson',
-    email: 'admin@restaurant.com',
-    pass: 'admin123',
-    pin: '0000',
-    icon: Shield,
-    desc: 'Full Access & Settings',
-    badgeStyle: 'bg-amber-500/20 text-amber-400 border-amber-500/30',
-  },
-  {
-    role: 'Cashier',
-    name: 'Sam Rivera',
-    email: 'cashier@restaurant.com',
-    pass: 'cashier123',
-    pin: '1234',
-    icon: Receipt,
-    desc: 'Orders & POS Checkout',
-    badgeStyle: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
-  },
-  {
-    role: 'Waiter',
-    name: 'Taylor Kim',
-    email: 'waiter@restaurant.com',
-    pass: 'waiter123',
-    pin: '9999',
-    icon: UtensilsCrossed,
-    desc: 'Table Service & Orders',
-    badgeStyle: 'bg-sky-500/20 text-sky-400 border-sky-500/30',
-  },
-  {
-    role: 'Kitchen',
-    name: 'Chef Marco',
-    email: 'kitchen@restaurant.com',
-    pass: 'kitchen123',
-    pin: '5678',
-    icon: ChefHat,
-    desc: 'Live Kitchen Display (KDS)',
-    badgeStyle: 'bg-orange-500/20 text-orange-400 border-orange-500/30',
-  },
-];
 
 const NUMPAD_KEYS = [
   { val: '1', letters: '' },
@@ -82,14 +57,23 @@ const NUMPAD_KEYS = [
 
 export default function LoginPage() {
   const navigate = useNavigate();
+  const [setupRequired, setSetupRequired] = useState<boolean | null>(() => Capacitor.isNativePlatform() && getServerUrl() ? false : null);
+  const [nativePinLogin, setNativePinLogin] = useState(false);
+  const [setupName, setSetupName] = useState('');
+  const [setupPin, setSetupPin] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [setupError, setSetupError] = useState('');
+  const checkSetup = () => restaurantJson<{ required: boolean }>(getServerUrl(), '/api/auth/setup')
+    .then(s => { setSetupRequired(s.required); setSetupError(''); })
+    .catch(e => setSetupError(e instanceof Error ? e.message : 'Unable to connect. Retry to check first-time setup.'));
+  useEffect(() => { void checkSetup(); }, []);
   const [activeTab, setActiveTab] = useState<'pin' | 'email'>('pin');
-  const [email, setEmail] = useState('admin@restaurant.com');
-  const [password, setPassword] = useState('admin123');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [pin, setPin] = useState(['0', '0', '0', '0']);
-  const [selectedRole, setSelectedRole] = useState<string>('Admin');
+  const [pin, setPin] = useState(['', '', '', '']);
   const [currentTime, setCurrentTime] = useState('');
 
   const { setProfile, setAuthenticated } = useAuthStore();
@@ -124,7 +108,7 @@ export default function LoginPage() {
     if (role === 'KITCHEN') {
       navigate('/kds');
     } else {
-      navigate('/dashboard');
+      navigate(role === 'WAITER' || role === 'CASHIER' ? '/orders' : '/dashboard');
     }
   };
 
@@ -211,43 +195,84 @@ export default function LoginPage() {
     }
   };
 
-  const selectDemoAccount = (acc: DemoAccount) => {
-    setEmail(acc.email);
-    setPassword(acc.pass);
-    setPin(acc.pin.split(''));
-    setSelectedRole(acc.role);
-    setError('');
-  };
+  if (Capacitor.isNativePlatform() && !nativePinLogin && (setupRequired === null || setupRequired)) return (
+    <div className="pos-login min-h-screen flex items-center justify-center bg-[#0b0c10] text-white p-4 sm:p-6">
+      <Card className="w-full max-w-md p-6 space-y-4">
+        <h1 className="text-2xl font-bold">Welcome to RestoPOS</h1>
+        <p>Scan the pairing QR shown on your restaurant’s admin computer to request access. Your administrator will assign your role and PIN.</p>
+        <MobileDevicePairing onLogin={handleLoginSuccess} />
+        <p className="text-sm text-muted-foreground">Connect your phone to the restaurant Wi-Fi before sending the request.</p>
+        <ServerConnection />
+        <Button type="button" className="w-full min-h-11 h-auto whitespace-normal bg-orange-500 text-white hover:bg-orange-600" onClick={() => { setNativePinLogin(true); setActiveTab('pin'); setSetupError(''); }}>Already paired? Continue to PIN login</Button>
+        {setupError && <p role="status">{setupError}</p>}
+      </Card>
+    </div>
+  );
+
+  if ((setupRequired === null || setupRequired) && !(Capacitor.isNativePlatform() && nativePinLogin)) return (
+    <div className="pos-login min-h-screen flex items-center justify-center bg-[#0b0c10] text-white p-4 sm:p-6">
+      <Card className="w-full max-w-md p-6 space-y-4">
+        <h1 className="text-xl font-bold">{setupRequired ? 'Create your administrator account' : 'Checking restaurant setup'}</h1>
+        <ServerConnection />
+        <MobileDevicePairing onLogin={handleLoginSuccess} />
+        {setupError && <p role="alert">{setupError}</p>}
+        {setupRequired === null ? <Button onClick={() => void checkSetup()}>Retry</Button> : <form className="space-y-4" onSubmit={async e => {
+          e.preventDefault(); setError('');
+          if (password !== confirmPassword) { setError('Passwords do not match'); return; }
+          setLoading(true);
+          try {
+            await api.post('/api/auth/setup', { name: setupName, email, password, pin: setupPin }, { noAuth: true });
+            setSetupRequired(false);
+            handleLoginSuccess(await loginWithEmail(email, password));
+          } catch (err) { setError(err instanceof Error ? err.message : 'Setup failed'); }
+          finally { setLoading(false); }
+        }}>
+          <p>Choose your admin credentials. After signing in, use Staff to create accounts for your team.</p>
+          <label className="block">Your name<Input required minLength={2} value={setupName} onChange={e => setSetupName(e.target.value)} autoComplete="name" /></label>
+          <label className="block">Email<Input required type="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="username" /></label>
+          <label className="block">Password (at least 6 characters)<Input required type={showPass ? 'text' : 'password'} minLength={6} value={password} onChange={e => setPassword(e.target.value)} autoComplete="new-password" /></label>
+          <label className="block">Confirm password<Input required type={showPass ? 'text' : 'password'} value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} autoComplete="new-password" /></label>
+          <Button type="button" variant="outline" aria-pressed={showPass} onClick={() => setShowPass(v => !v)}>
+            {showPass ? <EyeOff className="mr-2 h-4 w-4" /> : <Eye className="mr-2 h-4 w-4" />}
+            {showPass ? 'Hide passwords' : 'Show passwords'}
+          </Button>
+          <label className="block">4-digit PIN<Input required type="password" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} value={setupPin} onChange={e => setSetupPin(e.target.value)} /></label>
+          {error && <p role="alert">{error}</p>}
+          <Button disabled={loading} type="submit">{loading ? 'Creating account…' : 'Create administrator'}</Button>
+        </form>}
+      </Card>
+    </div>
+  );
 
   return (
-    <div className="min-h-screen w-full flex flex-col items-center justify-center py-8 px-4 sm:px-6 bg-[#0b0c10] selection:bg-primary/20 relative overflow-x-hidden">
+    <div className="pos-login min-h-[100dvh] w-full flex flex-col items-center justify-start sm:justify-center py-3 sm:py-8 px-3 sm:px-6 bg-[#0b0c10] selection:bg-primary/20 relative overflow-x-hidden overflow-y-auto">
       {/* Background Ambient Glows */}
       <div className="fixed inset-0 overflow-hidden pointer-events-none">
         <div className="absolute top-1/4 left-1/3 w-[550px] h-[550px] bg-orange-500/10 rounded-full blur-[140px]" />
         <div className="absolute bottom-10 right-1/4 w-[450px] h-[450px] bg-amber-600/10 rounded-full blur-[140px]" />
       </div>
 
-      <div className="w-full max-w-[860px] relative z-10 flex flex-col gap-3.5">
+      <div className="w-full max-w-[440px] relative z-10 flex flex-col gap-3.5">
         {/* Top Kiosk Header Bar */}
         <div className="flex items-center justify-between px-2 text-xs text-muted-foreground">
           <div className="flex items-center gap-2">
-            <span className="flex h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse" />
-            <span className="font-semibold text-foreground/90">POS Terminal #01</span>
+            <span className="flex h-2.5 w-2.5 rounded-full bg-emerald-400 " />
+            <span className="font-semibold text-zinc-300">POS Terminal #01</span>
             <span className="text-muted-foreground/60 hidden sm:inline">• Counter Main Station</span>
           </div>
           <div className="flex items-center gap-3">
-            <span className="font-mono text-[11px] text-emerald-400 font-semibold flex items-center gap-1.5">
+            <span className="tabular-nums text-[13px] text-emerald-400 font-semibold flex items-center gap-1.5">
               <CheckCircle2 className="h-3.5 w-3.5" /> Station Online
             </span>
             <span className="text-muted-foreground/40 hidden sm:inline">|</span>
-            <span className="text-[11px] hidden sm:inline font-mono">RestoPOS v2.4</span>
+            <span className="text-[13px] hidden sm:inline tabular-nums">RestoPOS v2.4</span>
           </div>
         </div>
 
         {/* Main Kiosk Card */}
-        <Card className="border border-white/10 bg-[#13151f]/95 backdrop-blur-2xl shadow-2xl shadow-black/90 rounded-3xl overflow-hidden grid grid-cols-1 md:grid-cols-12 min-h-[540px]">
+        <Card className="border border-white/10 bg-[#13151f]/95 backdrop-blur-2xl shadow-2xl shadow-black/90 rounded-3xl overflow-hidden flex flex-col w-full">
           {/* Left Column: Staff Profiles & Station Status (5 cols) */}
-          <div className="md:col-span-5 p-6 sm:p-7 bg-white/[0.02] border-b md:border-b-0 md:border-r border-white/10 flex flex-col justify-between gap-5">
+          <div className="p-6 sm:px-8 sm:pt-8 pb-0">
             <div className="flex flex-col gap-4">
               {/* Brand Header */}
               <div className="flex items-center gap-3">
@@ -255,13 +280,35 @@ export default function LoginPage() {
                   <ChefHat className="h-6 w-6 stroke-[2.5]" />
                 </div>
                 <div>
-                  <h1 className="text-xl font-black tracking-tight text-white leading-none">
+                  <h1 className="text-xl font-semibold tracking-tight text-white leading-none">
                     RestoPOS
                   </h1>
-                  <p className="text-[11px] text-zinc-400 mt-1">
+                  <p className="text-[13px] text-zinc-400 mt-1">
                     Restaurant POS &amp; KDS
                   </p>
                 </div>
+                <Dialog>
+                  <DialogTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="ml-auto shrink-0 rounded-xl text-zinc-400 hover:bg-white/5 hover:text-white"
+                      aria-label="Connect to restaurant"
+                      title="Connect to restaurant"
+                    >
+                      <Cable className="h-4 w-4" />
+                    </Button>
+                  </DialogTrigger>
+                  <DialogContent className="max-h-[85dvh] overflow-y-auto border-white/10 bg-[#13151f] text-white sm:max-w-md">
+                    <DialogHeader>
+                      <DialogTitle>Connect to restaurant</DialogTitle>
+                      <DialogDescription>Join using the administrator's QR code or enter the restaurant computer address.</DialogDescription>
+                    </DialogHeader>
+                    <MobileDevicePairing onLogin={handleLoginSuccess} />
+                    <ServerConnection />
+                  </DialogContent>
+                </Dialog>
               </div>
 
               {/* Station Clock & Status Pill */}
@@ -270,76 +317,17 @@ export default function LoginPage() {
                   <span className="h-2 w-2 rounded-full bg-emerald-400" />
                   Terminal Active
                 </span>
-                <span className="font-mono text-zinc-400 text-[11px] flex items-center gap-1.5">
+                <span className="tabular-nums text-zinc-400 text-[13px] flex items-center gap-1.5">
                   <Clock className="h-3 w-3 text-zinc-400" />
                   {currentTime || '12:00 PM'}
                 </span>
               </div>
 
-              {/* Quick Staff Login List */}
-              <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between text-xs px-0.5">
-                  <span className="font-bold text-zinc-200 flex items-center gap-1.5">
-                    <Sparkles className="h-3.5 w-3.5 text-primary" />
-                    Quick Staff Login
-                  </span>
-                  <span className="text-[10px] text-zinc-400 font-medium">Tap to select</span>
-                </div>
-
-                <div className="flex flex-col gap-2">
-                  {DEMO_ACCOUNTS.map((acc) => {
-                    const Icon = acc.icon;
-                    const isSelected = selectedRole === acc.role;
-                    return (
-                      <button
-                        key={acc.role}
-                        type="button"
-                        onClick={() => selectDemoAccount(acc)}
-                        className={`w-full flex items-center justify-between p-2.5 rounded-xl border text-left transition-all duration-150 cursor-pointer ${
-                          isSelected
-                            ? 'border-primary bg-primary/15 text-white ring-1 ring-primary/40 shadow-xs'
-                            : 'border-white/10 bg-white/[0.04] hover:bg-white/[0.08] hover:border-white/20 text-zinc-400'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div
-                            className={`h-7 w-7 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
-                              isSelected
-                                ? 'bg-primary text-primary-foreground shadow-xs'
-                                : 'bg-white/10 text-zinc-300'
-                            }`}
-                          >
-                            <Icon className="h-3.5 w-3.5" />
-                          </div>
-                          <div className="min-w-0">
-                            <div className="text-xs font-bold text-zinc-200 leading-tight">
-                              {acc.role}
-                            </div>
-                            <div className="text-[10px] text-zinc-400 truncate">
-                              {acc.desc}
-                            </div>
-                          </div>
-                        </div>
-
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            {/* Bottom Status Info with ample padding */}
-            <div className="pt-3 border-t border-white/10 text-[11px] text-zinc-400 flex items-center justify-between">
-              <span className="flex items-center gap-1.5 text-zinc-300 font-medium">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                Live PostgreSQL &amp; WS
-              </span>
-              <span className="font-mono text-[10px] text-zinc-400">Station #01</span>
             </div>
           </div>
 
           {/* Right Column: Keypad & Auth Tabs (7 cols) */}
-          <div className="md:col-span-7 p-6 sm:p-8 flex flex-col justify-between">
+          <div className="p-4 sm:p-8 flex flex-col gap-3 sm:gap-4">
             <Tabs
               value={activeTab}
               onValueChange={(v) => {
@@ -353,13 +341,13 @@ export default function LoginPage() {
                 <TabsList className="grid w-full grid-cols-2 h-11 bg-black/40 p-1 rounded-xl border border-white/10">
                   <TabsTrigger
                     value="pin"
-                    className="gap-2 text-xs font-bold rounded-lg data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-xs transition-all cursor-pointer"
+                    className="gap-2 text-xs font-bold rounded-lg data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-xs transition-colors cursor-pointer"
                   >
                     <KeyRound className="h-3.5 w-3.5" /> Staff PIN Keypad
                   </TabsTrigger>
                   <TabsTrigger
                     value="email"
-                    className="gap-2 text-xs font-bold rounded-lg data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-xs transition-all cursor-pointer"
+                    className="gap-2 text-xs font-bold rounded-lg data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-xs transition-colors cursor-pointer"
                   >
                     <Mail className="h-3.5 w-3.5" /> Email &amp; Password
                   </TabsTrigger>
@@ -376,13 +364,13 @@ export default function LoginPage() {
 
               {/* ─── PIN Pad View (Default for POS) ─── */}
               <TabsContent value="pin" className="m-0 focus-visible:outline-none flex-1 flex flex-col justify-center">
-                <div className="w-full max-w-[340px] mx-auto flex flex-col items-center gap-3.5">
+                <div className="w-full max-w-[340px] mx-auto flex flex-col items-center gap-2.5 sm:gap-3.5">
                   <p className="text-center text-xs text-zinc-400 font-medium">
                     Enter 4-digit staff terminal PIN
                   </p>
 
                   {/* 4 Distinct PIN Input / Display Boxes */}
-                  <div className="flex justify-center items-center gap-3 w-full">
+                  <div className="flex justify-center items-center gap-2.5 sm:gap-3 w-full">
                     {pin.map((digit, i) => (
                       <input
                         key={i}
@@ -393,7 +381,7 @@ export default function LoginPage() {
                         value={digit}
                         onChange={(e) => handlePinInput(e.target.value, i)}
                         onKeyDown={(e) => handlePinKeyDown(e, i)}
-                        className={`h-13 w-13 rounded-2xl border-2 text-center text-2xl font-black transition-all outline-none ${
+                        className={`h-11 w-11 sm:h-13 sm:w-13 rounded-2xl border-2 text-center text-2xl font-semibold transition-colors outline-none ${
                           digit
                             ? 'border-primary bg-primary/20 text-primary shadow-lg shadow-primary/25 scale-105'
                             : 'border-white/15 bg-black/40 text-white hover:border-white/30 focus:border-primary/80 focus:ring-2 focus:ring-primary/25'
@@ -403,19 +391,19 @@ export default function LoginPage() {
                   </div>
 
                   {/* Tactile On-Screen Touch Numpad with Solid Raised Keycaps */}
-                  <div className="grid grid-cols-3 gap-2.5 w-full pt-1">
+                  <div className="grid grid-cols-3 gap-1.5 sm:gap-2.5 w-full pt-0.5 sm:pt-1">
                     {NUMPAD_KEYS.map((k) => (
                       <button
                         key={k.val}
                         type="button"
                         onClick={() => handleNumpadPress(k.val)}
-                        className="h-12 w-full rounded-2xl border border-white/10 bg-white/[0.04] text-white hover:border-primary/80 hover:bg-primary/10 active:scale-95 transition-all duration-150 flex flex-col items-center justify-center cursor-pointer select-none group shadow-xs"
+                        className="h-10 sm:h-12 w-full rounded-xl sm:rounded-2xl border border-white/10 bg-white/[0.04] text-white hover:border-primary/80 hover:bg-primary/10 active:scale-95 transition-colors duration-150 flex flex-col items-center justify-center cursor-pointer select-none group shadow-xs"
                       >
-                        <span className="text-xl font-black leading-none tracking-tight group-hover:text-primary transition-colors">
+                        <span className="text-xl font-semibold leading-none tracking-tight group-hover:text-primary transition-colors">
                           {k.val}
                         </span>
                         {k.letters && (
-                          <span className="text-[9px] font-semibold text-zinc-400 tracking-wider mt-0.5">
+                          <span className="text-xs font-semibold text-zinc-400 mt-0.5">
                             {k.letters}
                           </span>
                         )}
@@ -426,7 +414,7 @@ export default function LoginPage() {
                     <button
                       type="button"
                       onClick={() => setPin(['', '', '', ''])}
-                      className="h-12 w-full rounded-2xl border border-destructive/40 bg-destructive/15 text-destructive hover:bg-destructive/25 text-xs font-black uppercase tracking-wider transition-all duration-150 active:scale-95 flex items-center justify-center cursor-pointer select-none shadow-xs"
+                      className="h-10 sm:h-12 w-full rounded-xl sm:rounded-2xl border border-destructive/40 bg-destructive/15 text-destructive hover:bg-destructive/25 text-xs font-semibold transition-colors duration-150 active:scale-95 flex items-center justify-center cursor-pointer select-none shadow-xs"
                     >
                       Clear
                     </button>
@@ -435,12 +423,12 @@ export default function LoginPage() {
                     <button
                       type="button"
                       onClick={() => handleNumpadPress('0')}
-                      className="h-12 w-full rounded-2xl border border-white/10 bg-white/[0.04] text-white hover:border-primary/80 hover:bg-primary/10 active:scale-95 transition-all duration-150 flex flex-col items-center justify-center cursor-pointer select-none group shadow-xs"
+                      className="h-10 sm:h-12 w-full rounded-xl sm:rounded-2xl border border-white/10 bg-white/[0.04] text-white hover:border-primary/80 hover:bg-primary/10 active:scale-95 transition-colors duration-150 flex flex-col items-center justify-center cursor-pointer select-none group shadow-xs"
                     >
-                      <span className="text-xl font-black leading-none tracking-tight group-hover:text-primary transition-colors">
+                      <span className="text-xl font-semibold leading-none tracking-tight group-hover:text-primary transition-colors">
                         0
                       </span>
-                      <span className="text-[9px] font-semibold text-zinc-400 tracking-wider mt-0.5">
+                      <span className="text-xs font-semibold text-zinc-400 mt-0.5">
                         +
                       </span>
                     </button>
@@ -449,7 +437,7 @@ export default function LoginPage() {
                     <button
                       type="button"
                       onClick={handleNumpadBackspace}
-                      className="h-12 w-full rounded-2xl border border-white/10 bg-white/[0.04] text-zinc-400 hover:text-white hover:border-white/20 hover:bg-white/[0.08] active:scale-95 transition-all duration-150 flex items-center justify-center cursor-pointer select-none shadow-xs"
+                      className="h-10 sm:h-12 w-full rounded-xl sm:rounded-2xl border border-white/10 bg-white/[0.04] text-zinc-400 hover:text-white hover:border-white/20 hover:bg-white/[0.08] active:scale-95 transition-colors duration-150 flex items-center justify-center cursor-pointer select-none shadow-xs"
                     >
                       <Delete className="h-4 w-4" />
                     </button>
@@ -460,7 +448,7 @@ export default function LoginPage() {
                     <Button
                       type="button"
                       onClick={() => submitPin(pin.join(''))}
-                      className="w-full h-12 rounded-xl font-bold text-sm bg-primary hover:bg-primary/90 text-primary-foreground shadow-lg shadow-orange-500/25 gap-2 cursor-pointer transition-all"
+                      className="w-full h-12 rounded-xl font-bold text-sm bg-primary hover:bg-primary/90 text-primary-foreground shadow-lg shadow-orange-500/25 gap-2 cursor-pointer transition-colors"
                       disabled={loading || pin.some((d) => d === '')}
                     >
                       {loading ? (
@@ -484,7 +472,7 @@ export default function LoginPage() {
                 <div className="w-full max-w-[340px] mx-auto flex flex-col justify-center gap-3.5 py-2">
                   <div className="text-center pb-1">
                     <h3 className="text-sm font-bold text-white">Staff Credential Sign In</h3>
-                    <p className="text-xs text-zinc-400 mt-0.5">Enter your email and password or tap a profile on the left</p>
+                    <p className="text-xs text-zinc-400 mt-0.5">Enter your email and password</p>
                   </div>
 
                   <form onSubmit={handleEmailLogin} className="flex flex-col gap-3.5">
@@ -543,7 +531,7 @@ export default function LoginPage() {
                     <div className="pt-2">
                       <Button
                         type="submit"
-                        className="w-full h-12 rounded-xl font-bold text-sm bg-primary hover:bg-primary/90 text-primary-foreground shadow-lg shadow-orange-500/25 gap-2 cursor-pointer transition-all"
+                        className="w-full h-12 rounded-xl font-bold text-sm bg-primary hover:bg-primary/90 text-primary-foreground shadow-lg shadow-orange-500/25 gap-2 cursor-pointer transition-colors"
                         disabled={loading}
                       >
                         {loading ? (
@@ -560,8 +548,8 @@ export default function LoginPage() {
                       </Button>
                     </div>
 
-                    <p className="text-center text-[11px] text-zinc-400 pt-1">
-                      Tip: Tap any profile on the left to auto-fill credentials.
+                    <p className="text-center text-[13px] text-zinc-400 pt-1">
+                      Use the credentials provided by your administrator.
                     </p>
                   </form>
                 </div>

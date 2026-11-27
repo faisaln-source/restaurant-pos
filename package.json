@@ -8,7 +8,7 @@
     "build:api": "npm --prefix apps/api run build",
     "start:api": "npm --prefix apps/api run start",
     "build:web": "npm --prefix apps/web run build",
-    "build:desktop": "cd apps/desktop && npm run build",
+    "build:desktop": "node apps/desktop/scripts/build-release.cjs",
     "dev:desktop": "cd apps/desktop && npm run dev",
     "mobile:android": "npm --prefix apps/web run cap:android",
     "mobile:ios": "npm --prefix apps/web run cap:ios",

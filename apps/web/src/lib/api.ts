@@ -3,7 +3,8 @@
  * Handles JWT auth, token refresh, and base URL configuration.
  */
 
-const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '').trim();
+import { getServerUrl, resolveResponseImages } from './server';
+import type { AuthTokens } from './types';
 
 // ── Token storage (in-memory + localStorage for refresh) ──────────────────
 let accessToken: string | null = null;
@@ -34,9 +35,9 @@ export function clearTokens(): void {
 }
 
 // ── Refresh logic ─────────────────────────────────────────────────────────
-let refreshPromise: Promise<string | null> | null = null;
+let refreshPromise: Promise<AuthTokens | null> | null = null;
 
-async function refreshAccessToken(): Promise<string | null> {
+export async function refreshSession(): Promise<AuthTokens | null> {
   const refresh = getRefreshToken();
   if (!refresh) return null;
 
@@ -45,7 +46,7 @@ async function refreshAccessToken(): Promise<string | null> {
 
   refreshPromise = (async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/auth/refresh`, {
+      const res = await fetch(`${getServerUrl()}/api/auth/refresh`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refreshToken: refresh }),
@@ -59,7 +60,7 @@ async function refreshAccessToken(): Promise<string | null> {
       const { data } = await res.json();
       setAccessToken(data.accessToken);
       setRefreshToken(data.refreshToken);
-      return data.accessToken as string;
+      return data as AuthTokens;
     } catch {
       clearTokens();
       return null;
@@ -109,7 +110,7 @@ async function apiFetch<T = unknown>(
     headers['Authorization'] = `Bearer ${accessToken}`;
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(`${getServerUrl()}${path}`, {
     ...rest,
     headers,
     body: body instanceof FormData
@@ -120,11 +121,12 @@ async function apiFetch<T = unknown>(
   });
 
   // Handle 401 — try refresh
+  if (res.status === 402) window.dispatchEvent(new Event('license:blocked'));
   if (res.status === 401 && !noAuth) {
-    const newToken = await refreshAccessToken();
-    if (newToken) {
-      headers['Authorization'] = `Bearer ${newToken}`;
-      const retry = await fetch(`${API_BASE}${path}`, {
+    const session = await refreshSession();
+    if (session) {
+      headers['Authorization'] = `Bearer ${session.accessToken}`;
+      const retry = await fetch(`${getServerUrl()}${path}`, {
         ...rest,
         headers,
         body: body instanceof FormData
@@ -135,7 +137,7 @@ async function apiFetch<T = unknown>(
       });
       if (retry.ok) {
         const retryData = await retry.json();
-        return retryData.data ?? retryData;
+        return resolveResponseImages(retryData.data ?? retryData) as T;
       }
     }
     // Refresh failed — fire a custom event so the app can navigate via React Router
@@ -158,7 +160,7 @@ async function apiFetch<T = unknown>(
   if (res.status === 204) return undefined as T;
 
   const json = await res.json();
-  return (json.data ?? json) as T;
+  return resolveResponseImages(json.data ?? json) as T;
 }
 
 // ── Convenience methods ───────────────────────────────────────────────────

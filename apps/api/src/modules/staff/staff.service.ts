@@ -2,6 +2,7 @@ import bcrypt from 'bcryptjs';
 import prisma from '../../lib/prisma';
 import { notFoundError, badRequest, conflict } from '../../lib/errors';
 import type { CreateStaffInput, UpdateStaffInput } from './staff.schema';
+import { reserveStaffPin } from '../../lib/staff-pin';
 
 const SALT_ROUNDS = 12;
 
@@ -85,11 +86,12 @@ export async function updateStaff(id: string, input: UpdateStaffInput) {
   if (input.name !== undefined) data.name = input.name;
   if (input.role !== undefined) data.role = input.role;
   if (input.isActive !== undefined) data.isActive = input.isActive;
+  return prisma.$transaction(async tx => {
   if (input.pin !== undefined) {
-    data.pin = input.pin ? await bcrypt.hash(input.pin, SALT_ROUNDS) : null;
+    data.pin = input.pin ? await reserveStaffPin(tx, input.pin, id) : null;
   }
 
-  return prisma.user.update({
+  return tx.user.update({
     where: { id },
     data,
     select: {
@@ -102,6 +104,7 @@ export async function updateStaff(id: string, input: UpdateStaffInput) {
       updatedAt: true,
     },
   });
+  }, { timeout: 30000 });
 }
 
 // ── Delete staff ───────────────────────────────────────────────────────────

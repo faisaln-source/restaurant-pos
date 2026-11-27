@@ -3,6 +3,14 @@ import { param } from '../../lib/params';
 import * as paymentService from './payment.service';
 import * as razorpayService from './razorpay.service';
 import { processPaymentSchema } from './payment.schema';
+import { getSettlementQuote } from './settlement.service';
+import { z } from 'zod';
+
+export async function settlementQuote(req: Request, res: Response) {
+  const seats = typeof req.query.seats === 'string' ? req.query.seats.split(',').map(Number) : undefined;
+  if (seats) z.array(z.number().int().positive()).min(1).parse(seats);
+  res.json({ success: true, data: await getSettlementQuote(param(req, 'orderId'), seats) });
+}
 
 export async function processPayment(req: Request, res: Response) {
   const input = processPaymentSchema.parse(req.body);
@@ -58,7 +66,7 @@ export async function refundPayment(req: Request, res: Response) {
 
 export async function settleSeats(req: Request, res: Response) {
   const orderId = param(req, 'id');
-  const { seatNumbers, method, amount, tip, reference } = req.body;
+  const { seatNumbers, method, amount, tip, reference } = processPaymentSchema.omit({ orderId: true }).extend({ seatNumbers: z.array(z.number().int().positive()).min(1) }).parse(req.body);
 
   if (!Array.isArray(seatNumbers) || seatNumbers.length === 0) {
     return res.status(400).json({ success: false, message: 'seatNumbers array is required' });

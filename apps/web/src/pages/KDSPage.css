@@ -131,7 +131,7 @@
 }
 .kds-order-num {
   font-size: 1.25rem;
-  font-weight: 800;
+  font-weight: 600;
   color: var(--text-primary);
   letter-spacing: -0.03em;
 }
@@ -162,8 +162,8 @@
   font-weight: 700;
   padding: 3px 8px;
   border-radius: var(--radius-full);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+
+  letter-spacing: 0;
 }
 .kds-status-pending   { background: rgba(245,158,11,0.15); color: #fbbf24; }
 .kds-status-confirmed { background: rgba(59,130,246,0.15);  color: #60a5fa; }
@@ -216,7 +216,7 @@
 }
 .kds-item-qty {
   font-size: 1rem;
-  font-weight: 800;
+  font-weight: 600;
   color: var(--brand-400);
   flex-shrink: 0;
   min-width: 28px;

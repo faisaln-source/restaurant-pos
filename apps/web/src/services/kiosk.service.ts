@@ -1,4 +1,5 @@
 import api from '../lib/api';
+import type { SectionCharge } from '../lib/sectionCharges';
 
 export interface KioskCategory {
   id: string;
@@ -17,9 +18,12 @@ export interface KioskMenuItem {
   isAvailable: boolean;
   isVeg: boolean;
   preparationTime: number;
+  portions?: number | null;
+  stockUnit?: string;
 }
 
 export interface KioskTable {
+  sectionCharges?: SectionCharge[];
   id: string;
   name: string;
   capacity: number;
@@ -40,7 +44,23 @@ export interface KioskOrderPayload {
 }
 
 export async function fetchKioskMenu(): Promise<KioskCategory[]> {
-  return api.get<KioskCategory[]>('/api/kiosk/menu');
+  const categories = await api.get<KioskCategory[]>('/api/kiosk/menu');
+  return normalizeCategories(categories);
+}
+
+export async function fetchCurrentMenu() {
+  const { meal, categories } = await api.get<{ meal: string | null; categories: KioskCategory[] }>('/api/kiosk/current-menu');
+  return { meal, categories: normalizeCategories(categories) };
+}
+
+function normalizeCategories(categories: KioskCategory[]) {
+  return categories.map(category => ({
+    ...category,
+    items: category.items.map(item => ({
+      ...item,
+      price: Number((item as KioskMenuItem & { effectivePrice?: number }).effectivePrice ?? item.price),
+    })),
+  }));
 }
 
 export async function fetchKioskTables(): Promise<KioskTable[]> {

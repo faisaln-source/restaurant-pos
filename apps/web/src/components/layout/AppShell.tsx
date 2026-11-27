@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import { Outlet } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import Sidebar from './Sidebar';
@@ -7,6 +7,9 @@ import './AppShell.css';
 import { useSocketEvent } from '../../lib/socket';
 import { printKitchenTicket } from '../../lib/kitchenTicket';
 import type { Order } from '../../lib/types';
+import { useAuthStore } from '../../store/authStore';
+import LeftoverAlert from '../LeftoverAlert';
+import { Capacitor } from '@capacitor/core';
 
 /** Normalise the raw Prisma socket payload to the client Order shape */
 function normaliseOrder(raw: any): Order {
@@ -17,7 +20,7 @@ function normaliseOrder(raw: any): Order {
     totalAmount:    Number(raw.totalAmount    ?? 0),
     subtotal:       Number(raw.subtotal       ?? raw.totalAmount ?? 0),
     taxAmount:      Number(raw.taxAmount      ?? 0),
-    taxRate:        Number(raw.taxRate        ?? 5),
+    taxRate:        Number(raw.taxRate ?? (Number(raw.subtotal) > 0 ? Math.round(Number(raw.taxAmount) / Number(raw.subtotal) * 10000) / 100 : 5)),
     discountAmount: Number(raw.discountAmount ?? 0),
     items: (raw.items ?? []).map((i: any) => ({
       ...i,
@@ -30,24 +33,28 @@ function normaliseOrder(raw: any): Order {
 
 /** Global auto-print hook — fires from any page when an order is placed */
 function useKitchenAutoPrint() {
+  const printedOrders = useRef(new Set<string>());
   const onNewOrder = useCallback((raw: any) => {
     const order = normaliseOrder(raw);
-    printKitchenTicket(order);
-    toast('🖨️ Printing kitchen ticket…', { duration: 2500 });
+    if (printedOrders.current.has(order.id)) return;
+    printedOrders.current.add(order.id);
+    toast(`Order #${order.orderNumber} sent to kitchen`, { duration: 2500 });
   }, []);
 
   useSocketEvent<any>('order:new', onNewOrder);
+  useSocketEvent<any>('printer:error', event => toast.error(event.message));
 }
 
 export default function AppShell() {
   useKitchenAutoPrint();
 
   return (
-    <div className="app-layout flex h-screen w-screen overflow-hidden bg-background text-foreground">
+    <div className="app-layout flex h-dvh w-full overflow-hidden bg-background text-foreground">
       <Sidebar />
       <div className="main-content flex flex-1 flex-col overflow-hidden min-w-0 h-full">
         <Header />
-        <main className="page-content flex-1 overflow-y-auto p-6 bg-background">
+        <LeftoverAlert />
+        <main className="page-content flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 lg:p-6 bg-background">
           <Outlet />
         </main>
       </div>

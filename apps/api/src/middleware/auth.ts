@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { verifyAccessToken, TokenPayload } from '../lib/jwt';
 import { unauthorized, forbidden } from '../lib/errors';
 import { Role } from '@prisma/client';
+import prisma from '../lib/prisma';
 
 // Extend Express Request type
 declare global {
@@ -15,7 +16,7 @@ declare global {
 /**
  * Verifies the JWT access token from the Authorization header.
  */
-export function authenticate(req: Request, _res: Response, next: NextFunction): void {
+export async function authenticate(req: Request, _res: Response, next: NextFunction): Promise<void> {
   const authHeader = req.headers.authorization;
   if (!authHeader?.startsWith('Bearer ')) {
     throw unauthorized('Missing or invalid Authorization header');
@@ -24,6 +25,9 @@ export function authenticate(req: Request, _res: Response, next: NextFunction): 
   const token = authHeader.split(' ')[1];
   try {
     req.user = verifyAccessToken(token);
+    const user = await prisma.user.findUnique({ where: { id: req.user.userId } });
+    if (!user?.isActive) throw unauthorized('Account inactive');
+    req.user.role = user.role;
     next();
   } catch {
     throw unauthorized('Invalid or expired access token');

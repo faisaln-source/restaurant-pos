@@ -1,5 +1,10 @@
-import React, { useEffect, useState } from 'react';
-import { Power, AlertTriangle, ShieldCheck } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { Capacitor } from '@capacitor/core';
+import { androidLifecycle } from '@/lib/capacitor';
+import { useAuthStore } from '@/store/authStore';
+import { roleHome } from '@/lib/permissions';
+import { Power, ShieldCheck } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -14,10 +19,20 @@ import { exitApp, isTauri, listenTauri } from '@/lib/tauri';
 export function ExitConfirmModal() {
   const [open, setOpen] = useState(false);
   const [isExiting, setIsExiting] = useState(false);
+  const [error, setError] = useState('');
+  const location = useLocation();
+  const navigate = useNavigate();
+  const profile = useAuthStore(s => s.profile);
+  const authenticated = useAuthStore(s => s.isAuthenticated);
+  const current = useRef({ open, location, navigate, profile, authenticated });
+  current.current = { open, location, navigate, profile, authenticated };
+  const exiting = useRef(false);
+  const allowUnload = useRef(false);
 
   useEffect(() => {
     // 1. Listen for custom DOM event dispatched from in-app exit buttons
-    const handleCustomExit = () => setOpen(true);
+    let disposed = false;
+    const handleCustomExit = () => { if (!exiting.current) { setError(''); setOpen(true); } };
     window.addEventListener('app:request-exit', handleCustomExit);
 
     // 2. Listen for Tauri window close request (user clicked window 'X' or Alt+F4)
@@ -26,35 +41,67 @@ export function ExitConfirmModal() {
       listenTauri<void>('request-app-exit', () => {
         setOpen(true);
       }).then(cleanup => {
-        unlistenTauri = cleanup;
+        if (disposed) cleanup();
+        else unlistenTauri = cleanup;
       }).catch(err => {
         console.warn('Failed to register request-app-exit listener:', err);
       });
     }
 
+    let removeBack: (() => void) | undefined;
+    if (androidLifecycle.isAvailable()) {
+      void androidLifecycle.onBack(() => {
+        if (exiting.current) return;
+        const state = current.current;
+        if (state.open) { setOpen(false); return; }
+        // Let an open sheet, dialog or menu consume Back before navigating/exiting.
+        if (document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"]')) {
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+          return;
+        }
+        const home = state.profile ? roleHome(state.profile.role) : '/login';
+        if (!state.authenticated || state.location.pathname === '/login' || state.location.pathname === '/' || state.location.pathname === home) handleCustomExit();
+        else if ((window.history.state?.idx ?? 0) > 0) state.navigate(-1);
+        else state.navigate(home, { replace: true });
+      }).then(listener => {
+        if (disposed) void listener.remove();
+        else removeBack = () => { void listener.remove(); };
+      }).catch(err => console.warn('Could not register Android Back handler:', err));
+    }
+
     // 3. Web browser safety: prompt on accidental tab close / reload
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (allowUnload.current) return;
       e.preventDefault();
       e.returnValue = 'Are you sure you want to exit the POS?';
       return e.returnValue;
     };
-    window.addEventListener('beforeunload', handleBeforeUnload);
+    const browserOnly = !Capacitor.isNativePlatform() && !isTauri();
+    if (browserOnly) window.addEventListener('beforeunload', handleBeforeUnload);
 
     return () => {
+      disposed = true;
       window.removeEventListener('app:request-exit', handleCustomExit);
       window.removeEventListener('beforeunload', handleBeforeUnload);
       if (unlistenTauri) unlistenTauri();
+      removeBack?.();
     };
   }, []);
 
   const handleConfirmExit = async () => {
+    if (exiting.current) return;
+    exiting.current = true;
+    allowUnload.current = true;
+    setError('');
     setIsExiting(true);
     try {
       await exitApp();
     } catch (err) {
       console.error('Error during exit:', err);
+      exiting.current = false;
+      allowUnload.current = false;
       setIsExiting(false);
-      setOpen(false);
+      setError('Could not close the application. Please try Exit Application again.');
     }
   };
 
@@ -69,14 +116,16 @@ export function ExitConfirmModal() {
             Exit Restaurant POS?
           </DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground leading-relaxed">
-            Are you sure you want to close the application? All kitchen tickets, completed sales, and table sessions remain safely saved.
+            Close the application? Saved orders and payments remain on the restaurant computer. Items not yet sent to the kitchen may be lost.
           </DialogDescription>
         </DialogHeader>
 
         <div className="my-2 rounded-xl bg-muted/40 border border-border/60 p-3 text-xs text-muted-foreground flex items-center gap-2.5">
           <ShieldCheck className="h-4 w-4 text-emerald-500 shrink-0" />
-          <span>Local database and active orders are safely preserved on exit.</span>
+          <span>Previously saved orders and table sessions are preserved.</span>
         </div>
+
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
 
         <DialogFooter className="flex flex-col-reverse sm:flex-row gap-2 pt-2">
           <Button

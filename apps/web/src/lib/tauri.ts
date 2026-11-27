@@ -2,11 +2,25 @@
  * Tauri bridge — type-safe wrappers around Tauri commands and events.
  * Gracefully returns null when running in a browser (non-Tauri) context.
  */
+import { androidLifecycle } from './capacitor';
 
 // ─── Environment detection ───────────────────────────────────────────────────
 
 export const isTauri = (): boolean =>
   typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+
+/** Pass a PNG directly to Windows Share; does not send or confirm delivery. */
+export async function shareDesktopReceiptImage(file: File): Promise<void> {
+  const invoke = getTauriInvoke();
+  if (!invoke) throw new Error('Open the installed POS desktop app to use Windows sharing.');
+  const imageBase64 = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1]);
+    reader.onerror = () => reject(new Error('Could not read receipt image.'));
+    reader.readAsDataURL(file);
+  });
+  await invoke('share_receipt_image', { imageBase64 });
+}
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -166,6 +180,10 @@ export async function openExternalUrl(url: string): Promise<void> {
  * Cleanly exit the desktop application or close the browser window.
  */
 export async function exitApp(): Promise<void> {
+  if (androidLifecycle.isAvailable()) {
+    await androidLifecycle.exit();
+    return;
+  }
   const invoke = getTauriInvoke();
   if (invoke) {
     try {

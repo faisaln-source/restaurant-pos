@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Routes, Route, Navigate, useNavigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from './store/authStore';
 import { tryRestoreSession } from './services/auth.service';
 import { connectSocket, disconnectSocket } from './lib/socket';
 import { isTauri, getLicenseInfo, LicenseVerifyResult } from './lib/tauri';
 import { LicenseActivationScreen } from './components/LicenseActivationScreen';
 import StartupScreen from './components/StartupScreen';
-import ExitConfirmModal from './components/ExitConfirmModal';
+import RestaurantLicenseGate from './components/RestaurantLicenseGate';
+import { Capacitor } from '@capacitor/core';
+import { canAccessPage, roleHome } from './lib/permissions';
 
 // Pages
 import LoginPage from './pages/LoginPage';
@@ -14,20 +16,28 @@ import AppShell from './components/layout/AppShell';
 import DashboardPage from './pages/DashboardPage';
 import OrdersPage from './pages/OrdersPage';
 import MenuPage from './pages/MenuPage';
+import CurrentMenuPage from './pages/CurrentMenuPage';
+import InventoryPage from './pages/InventoryPage';
+import CustomersPage from './pages/CustomersPage';
+import BillsPage from './pages/BillsPage';
 import TablesPage from './pages/TablesPage';
 import StaffPage from './pages/StaffPage';
 import ReportsPage from './pages/ReportsPage';
 import KDSPage from './pages/KDSPage';
 import SettingsPage from './pages/SettingsPage';
 import KioskPage from './pages/KioskPage';
+import SupportPage from './pages/SupportPage';
+import PrintersPage from './pages/PrintersPage';
 
 // Guards
 import ProtectedRoute from './components/auth/ProtectedRoute';
 import RoleGuard from './components/auth/RoleGuard';
 
 function App() {
-  const { setProfile, setLoading, setAuthenticated, reset } = useAuthStore();
+  const { setProfile, setLoading, setAuthenticated, reset, isAuthenticated } = useAuthStore();
   const navigate = useNavigate();
+  const location = useLocation();
+  const profile = useAuthStore(s => s.profile);
 
   // ── Startup gate (Tauri only) ───────────────────────────────────────────
   // Shows the "Setting up database…" screen while postgres + API initialise.
@@ -45,7 +55,7 @@ function App() {
   useEffect(() => {
     // Only run license check after setup (postgres + API) is ready
     if (!isTauri() || !setupReady) return;
-    getLicenseInfo().then(result => {
+    const check = () => getLicenseInfo().then(result => {
       if (result?.valid) {
         setLicenseState('valid');
       } else {
@@ -57,6 +67,9 @@ function App() {
       setLicenseReason('Could not read license. Please re-activate.');
       setLicenseState('invalid');
     });
+    void check();
+    const timer = setInterval(() => void check(), 5000);
+    return () => clearInterval(timer);
   }, [setupReady]);
 
   // Listen for session expiry events fired by the API client
@@ -133,15 +146,21 @@ function App() {
     );
   }
 
+  // Pairing must remain reachable before a server/license can be contacted.
+  // The API still enforces licensing for all pairing and login requests.
+  if (Capacitor.isNativePlatform() && !isAuthenticated) return <LoginPage />;
+  if (isAuthenticated && profile && location.pathname !== '/today-menu' && !canAccessPage(profile.role, location.pathname)) return <Navigate to={roleHome(profile.role)} replace />;
+
   return (
     <>
-      <ExitConfirmModal />
+      <RestaurantLicenseGate>
       <Routes>
+      <Route path="/today-menu" element={<CurrentMenuPage />} />
       <Route path="/login" element={<LoginPage />} />
       {/* Public Customer Self-Ordering Kiosk (KFC / McDonald's style) */}
-      <Route path="/kiosk" element={<KioskPage />} />
-      <Route path="/customer" element={<KioskPage />} />
-      <Route path="/order" element={<KioskPage />} />
+      <Route path="/kiosk" element={isAuthenticated ? <Navigate to="/orders" replace /> : <KioskPage />} />
+      <Route path="/customer" element={isAuthenticated ? <Navigate to="/orders" replace /> : <KioskPage />} />
+      <Route path="/order" element={isAuthenticated ? <Navigate to="/orders" replace /> : <KioskPage />} />
       <Route
         path="/"
         element={
@@ -151,8 +170,11 @@ function App() {
         }
       >
         <Route index element={<Navigate to="/dashboard" replace />} />
+        <Route path="support" element={<SupportPage />} />
+        <Route path="printers" element={<RoleGuard allowed={['ADMIN', 'MANAGER', 'CASHIER', 'KITCHEN']}><PrintersPage /></RoleGuard>} />
+        <Route path="about" element={<SupportPage about />} />
         <Route path="dashboard" element={
-          <RoleGuard allowed={['ADMIN', 'MANAGER', 'CASHIER', 'WAITER']}>
+          <RoleGuard allowed={['ADMIN', 'MANAGER']}>
             <DashboardPage />
           </RoleGuard>
         } />
@@ -186,16 +208,20 @@ function App() {
             <StaffPage />
           </RoleGuard>
         } />
+        <Route path="bills" element={<RoleGuard allowed={['ADMIN', 'MANAGER', 'CASHIER', 'WAITER']}><BillsPage /></RoleGuard>} />
+        <Route path="customers" element={<RoleGuard allowed={['ADMIN', 'MANAGER']}><CustomersPage /></RoleGuard>} />
+        <Route path="inventory" element={<RoleGuard allowed={['ADMIN', 'MANAGER']}><InventoryPage /></RoleGuard>} />
         <Route path="reports" element={
           <RoleGuard allowed={['ADMIN', 'MANAGER']}>
             <ReportsPage />
           </RoleGuard>
         } />
         <Route path="kiosk" element={<KioskPage />} />
-        <Route path="settings" element={<SettingsPage />} />
+        <Route path="settings" element={<RoleGuard allowed={['ADMIN']}><SettingsPage /></RoleGuard>} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+      </RestaurantLicenseGate>
     </>
   );
 }

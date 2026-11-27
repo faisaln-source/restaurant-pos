@@ -1,5 +1,15 @@
 import { Request, Response } from 'express';
 import { param } from '../../lib/params';
+import { forbidden } from '../../lib/errors';
+
+async function checkManagedRole(req: Request, role?: string, id?: string) {
+  if (req.user?.role !== 'MANAGER') return;
+  if (role === 'ADMIN' || role === 'MANAGER') throw forbidden('Only administrators may assign administrator or manager roles');
+  if (id) {
+    const target = await staffService.getStaffById(id);
+    if (target.role === 'ADMIN' || target.role === 'MANAGER') throw forbidden('Only administrators may change administrator or manager accounts');
+  }
+}
 import * as staffService from './staff.service';
 import {
   createStaffSchema, updateStaffSchema,
@@ -19,17 +29,20 @@ export async function getStaffById(req: Request, res: Response) {
 
 export async function createStaff(req: Request, res: Response) {
   const input = createStaffSchema.parse(req.body);
+  await checkManagedRole(req, input.role);
   const data = await staffService.createStaff(input);
   res.status(201).json({ success: true, data });
 }
 
 export async function updateStaff(req: Request, res: Response) {
   const input = updateStaffSchema.parse(req.body);
+  await checkManagedRole(req, input.role, param(req, 'id'));
   const data = await staffService.updateStaff(param(req, 'id'), input);
   res.json({ success: true, data });
 }
 
 export async function deleteStaff(req: Request, res: Response) {
+  await checkManagedRole(req, undefined, param(req, 'id'));
   const data = await staffService.deleteStaff(param(req, 'id'));
   res.json({ success: true, data, message: 'Staff member deactivated' });
 }

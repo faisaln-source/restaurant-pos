@@ -1,5 +1,16 @@
 import { Request, Response } from 'express';
 import { param } from '../../lib/params';
+import { forbidden, badRequest } from '../../lib/errors';
+import { z } from 'zod';
+import { printKitchenOrder } from '../../routes/printer.routes';
+import { kitchenPrintFailure } from '../../lib/kitchen-print-error';
+
+export async function updateOrderSeats(req: Request, res: Response) {
+  const { seatNumbers } = z.object({ seatNumbers: z.array(z.number().int().positive()).min(1) }).parse(req.body);
+  const data = await orderService.updateOrderSeats(param(req, 'id'), seatNumbers);
+  req.app.get('io')?.emit('order:updated', data);
+  res.json({ success: true, data });
+}
 import * as orderService from './order.service';
 import {
   createOrderSchema, addItemsSchema,
@@ -36,21 +47,15 @@ export async function getOrderById(req: Request, res: Response) {
 export async function createOrder(req: Request, res: Response) {
   const input = createOrderSchema.parse(req.body);
   const data = await orderService.createOrder(input, req.user!.userId);
+  void printKitchenOrder(data).catch(error => {
+    console.error('Kitchen print failed', error.message);
+    req.app.get('io')?.emit('printer:error', { orderId: data.id, message: kitchenPrintFailure(error, `Order #${data.orderNumber} saved.`) });
+  });
 
   const io = req.app.get('io');
   if (io) {
     // Broadcast to all (KDS "All Kitchens" view + POS)
     io.emit('order:new', data);
-
-    // Also emit to each per-station room that has relevant items in this order
-    const stationIds = new Set<string>();
-    for (const item of data.items) {
-      const stationId = (item.menuItem as any)?.kitchenStationId;
-      if (stationId) stationIds.add(stationId);
-    }
-    for (const stationId of stationIds) {
-      io.to(`station:${stationId}`).emit('order:new', data);
-    }
 
     if (data.tableId) {
       io.emit('table:updated', { tableId: data.tableId, status: 'OCCUPIED' });
@@ -62,21 +67,18 @@ export async function createOrder(req: Request, res: Response) {
 
 export async function addItems(req: Request, res: Response) {
   const { items } = addItemsSchema.parse(req.body);
+  const before = await orderService.getOrderById(param(req, 'id'));
   const data = await orderService.addItemsToOrder(param(req, 'id'), items);
+  const previousIds = new Set(before.items.map(item => item.id));
+  void printKitchenOrder(data, data.items.filter(item => !previousIds.has(item.id))).catch(error => {
+    console.error('Kitchen print failed', error.message);
+    req.app.get('io')?.emit('printer:error', { orderId: data.id, message: kitchenPrintFailure(error, `Items added to bill #${data.orderNumber}.`) });
+  });
 
   const io = req.app.get('io');
   if (io) {
     io.emit('order:updated', data);
 
-    // Notify per-station rooms about the updated order
-    const stationIds = new Set<string>();
-    for (const item of data.items) {
-      const stationId = (item.menuItem as any)?.kitchenStationId;
-      if (stationId) stationIds.add(stationId);
-    }
-    for (const stationId of stationIds) {
-      io.to(`station:${stationId}`).emit('order:updated', data);
-    }
   }
 
   res.json({ success: true, data });
@@ -84,14 +86,16 @@ export async function addItems(req: Request, res: Response) {
 
 export async function updateOrderStatus(req: Request, res: Response) {
   const { status } = updateOrderStatusSchema.parse(req.body);
+  if (req.user?.role === 'KITCHEN' && !['PREPARING', 'READY'].includes(status)) throw forbidden('Kitchen staff may only prepare orders or mark them ready');
+  if (req.user?.role === 'WAITER' && status !== 'SERVED') throw forbidden('Waiters may only mark orders as served');
+  if (status === 'VOIDED' && !['ADMIN', 'MANAGER'].includes(req.user!.role)) throw forbidden('Only administrators and managers may void orders');
+  if (status === 'COMPLETED') throw badRequest('Use payment confirmation to settle and complete the order');
   const data = await orderService.updateOrderStatus(param(req, 'id'), status);
 
   const io = req.app.get('io');
   if (io) {
     io.emit('order:statusChanged', data);
     io.emit('order:updated', data);
-    io.to('kds').emit('order:statusChanged', data);
-    io.to('pos').emit('order:statusChanged', data);
   }
 
   res.json({ success: true, data });
@@ -99,6 +103,8 @@ export async function updateOrderStatus(req: Request, res: Response) {
 
 export async function updateItemStatus(req: Request, res: Response) {
   const { status } = updateItemStatusSchema.parse(req.body);
+  if (req.user?.role === 'KITCHEN' && !['PREPARING', 'READY'].includes(status)) throw forbidden('Kitchen staff may only prepare items or mark them ready');
+  if (req.user?.role === 'WAITER' && status !== 'SERVED') throw forbidden('Waiters may only mark items as served');
   const orderId = param(req, 'orderId');
   const itemId = param(req, 'itemId');
   const data = await orderService.updateOrderItemStatus(orderId, itemId, status);
@@ -120,8 +126,8 @@ export async function voidOrder(req: Request, res: Response) {
 
   const io = req.app.get('io');
   if (io) {
-    io.to('kds').emit('order:voided', data);
-    io.to('pos').emit('order:voided', data);
+    io.emit('order:voided', data);
+    io.emit('order:statusChanged', data);
   }
 
   res.json({ success: true, data });

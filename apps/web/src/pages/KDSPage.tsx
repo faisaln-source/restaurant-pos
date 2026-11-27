@@ -5,13 +5,16 @@ import {
   ChevronDown, Layers,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { readRestaurantSettings } from '../lib/settings';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { fetchActiveOrders } from '../services/order.service';
+import { fetchActiveOrders, updateOrderItemStatus } from '../services/order.service';
 import { fetchKitchenStations, fetchStationOrders } from '../services/kitchen-station.service';
 import { useSocketEvent, joinStationRoom, leaveStationRoom } from '../lib/socket';
 import { printKitchenTicket } from '../lib/kitchenTicket';
 import type { Order, KitchenStation } from '../lib/types';
+import { Capacitor } from '@capacitor/core';
+const canPrintKitchen = () => !Capacitor.isNativePlatform() && !window.matchMedia('(max-width: 767px)').matches;
 
 /** Normalize a raw socket/API order payload to the client Order shape */
 function normalizeSocketOrder(raw: any): Order {
@@ -22,7 +25,7 @@ function normalizeSocketOrder(raw: any): Order {
     totalAmount:    Number(raw.totalAmount ?? 0),
     subtotal:       Number(raw.subtotal ?? raw.totalAmount ?? 0),
     taxAmount:      Number(raw.taxAmount ?? 0),
-    taxRate:        Number(raw.taxRate ?? 5),
+    taxRate:        Number(raw.taxRate ?? (Number(raw.subtotal) > 0 ? Math.round(Number(raw.taxAmount) / Number(raw.subtotal) * 10000) / 100 : 5)),
     discountAmount: Number(raw.discountAmount ?? 0),
     items: (raw.items ?? []).map((i: any) => ({
       ...i,
@@ -59,7 +62,7 @@ function orderTypeIcon(type: string) {
 }
 
 function orderTypeLabel(type: string) {
-  return ({ DINE_IN: 'Dine In', TAKEAWAY: 'Takeaway', DELIVERY: 'Delivery' }[type] ?? type);
+  return ({ DINE_IN: 'Dine in', TAKEAWAY: 'Parcel', DELIVERY: 'Delivery' }[type] ?? type);
 }
 
 function playChime() {
@@ -93,15 +96,18 @@ interface TicketLog {
 function TicketRow({
   entry,
   onReprint,
+  onUpdated,
   stationColor,
   stationId,
 }: {
   entry: TicketLog;
   onReprint: () => void;
+  onUpdated: () => void;
   stationColor?: string;
   stationId?: string; // when set, only items belonging to this station are shown
 }) {
   const [tick, setTick] = useState(0);
+  const [updatingItem, setUpdatingItem] = useState<string | null>(null);
 
   useEffect(() => {
     const t = setInterval(() => setTick(n => n + 1), 15000);
@@ -127,7 +133,7 @@ function TicketRow({
   const isWarning = elapsedMins > 10 && !isUrgent;
 
   return (
-    <div className={`rounded-xl border transition-all duration-300 overflow-hidden bg-card dark:bg-[#141721] ${
+    <div className={`rounded-xl border transition-colors duration-300 overflow-hidden bg-card dark:bg-[#141721] ${
       isUrgent
         ? 'border-rose-500/70 shadow-md shadow-rose-950/20'
         : isWarning
@@ -137,65 +143,81 @@ function TicketRow({
       {/* urgency strip — use station color if set */}
       <div
         className={`h-1 w-full ${
-          isUrgent ? 'bg-rose-500 animate-pulse' : isWarning ? 'bg-amber-500' : ''
+          isUrgent ? 'bg-rose-500 ' : isWarning ? 'bg-amber-500' : ''
         }`}
         style={!isUrgent && !isWarning && stationColor ? { backgroundColor: stationColor } : !isUrgent && !isWarning ? { backgroundColor: '#10b981cc' } : {}}
       />
 
       <div className="p-3 flex flex-col gap-2.5">
-        {/* top row: ticket# + type + time */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="text-xl font-black tracking-tight text-foreground dark:text-white">
-              #{order.orderNumber}
-            </span>
-            <Badge
-              className={`flex items-center gap-1 text-[10px] font-black uppercase tracking-wide px-1.5 py-0.5 rounded-md ${
-                order.type === 'DINE_IN'
-                  ? 'bg-indigo-500/15 text-indigo-400 border border-indigo-500/30'
-                  : order.type === 'TAKEAWAY'
-                  ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
-                  : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-              }`}
-            >
-              {orderTypeIcon(order.type)}
-              {orderTypeLabel(order.type)}
-            </Badge>
-            {order.tableName && (
-              <Badge variant="outline" className="text-[10px] font-bold px-1.5 py-0.5 rounded-md">
-                Table {order.tableName}
-              </Badge>
-            )}
+        {/* top row: ticket number, time, type and table */}
+        <div className="space-y-2">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-2xl font-semibold text-foreground dark:text-white">#{order.orderNumber}</span>
+            <span className="text-sm text-muted-foreground tabular-nums">{formatTime(order.createdAt)}</span>
           </div>
-          <span className="text-[11px] text-muted-foreground font-semibold shrink-0">
-            {formatTime(order.createdAt)}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-sm font-semibold ${
+              order.type === 'DINE_IN' ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300'
+                : order.type === 'TAKEAWAY' ? 'bg-amber-400 text-amber-950'
+                : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+            }`}>
+              {orderTypeIcon(order.type)}{orderTypeLabel(order.type)}
+            </span>
+            {order.tableName && <span className="whitespace-nowrap rounded-full bg-foreground px-2.5 py-1 text-sm font-semibold text-background">Table {order.tableName}</span>}
+            {order.customerName && <span className="truncate text-sm text-muted-foreground">{order.customerName}</span>}
+          </div>
         </div>
 
         {/* items list — filtered to this station when stationId is set */}
-        <div className="space-y-1">
+        <div className="divide-y divide-border/60 dark:divide-slate-800 border-y border-border/60 dark:border-slate-800">
           {activeItems.map(item => (
-            <div key={item.id} className="flex items-baseline gap-2 text-sm">
-              <span className="font-black text-amber-500 dark:text-amber-400 min-w-[20px] text-base leading-none">
+            <div key={item.id} className="flex items-center gap-3 py-2.5">
+              <span className="w-9 shrink-0 text-xl font-semibold tabular-nums text-amber-600 dark:text-amber-400">
                 {item.quantity}×
               </span>
-              <div className="min-w-0">
-                <span className="font-semibold text-foreground dark:text-slate-200 leading-tight">
+              <div className="min-w-0 flex-1">
+                <span className="block text-base font-semibold leading-snug text-foreground dark:text-slate-100">
                   {item.menuItemName}
                 </span>
+                <span className="mt-1 flex flex-wrap items-center gap-1.5">
+                  {item.isParcel && <span className="rounded bg-amber-400 px-1.5 py-0.5 text-xs font-semibold text-amber-950">PARCEL</span>}
+                  {item.status === 'PREPARING' && <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-300">Cooking</span>}
+                </span>
                 {item.note && (
-                  <span className="block text-[11px] text-amber-600 dark:text-amber-300 italic">
-                    ↳ {item.note}
+                  <span className="mt-0.5 block text-sm text-amber-700 dark:text-amber-300">
+                    Note: {item.note}
                   </span>
                 )}
               </div>
+              {['PENDING', 'PREPARING'].includes(item.status) && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className={`h-11 w-32 shrink-0 text-base font-semibold ${item.status === 'PREPARING' ? 'border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-500 hover:text-white' : ''}`}
+                  disabled={updatingItem !== null}
+                  aria-label={`${item.status === 'PENDING' ? 'Start' : 'Ready'} ${item.menuItemName} on order ${order.orderNumber}`}
+                  onClick={async () => {
+                    setUpdatingItem(item.id);
+                    try {
+                      await updateOrderItemStatus(order.id, item.id, item.status === 'PENDING' ? 'PREPARING' : 'READY');
+                      onUpdated();
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : 'Could not update kitchen item');
+                    } finally {
+                      setUpdatingItem(null);
+                    }
+                  }}
+                >
+                  {item.status === 'PENDING' ? 'Start cooking' : 'Food ready'}
+                </Button>
+              )}
             </div>
           ))}
         </div>
 
         {/* order note */}
         {order.note && (
-          <div className="flex items-start gap-1.5 px-2 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/25 text-xs font-semibold text-amber-700 dark:text-amber-300">
+          <div className="flex items-start gap-1.5 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/25 text-sm font-semibold text-amber-800 dark:text-amber-300">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-500" />
             {order.note}
           </div>
@@ -203,14 +225,14 @@ function TicketRow({
 
         {/* footer: elapsed + print info + Print button */}
         <div className="flex items-center justify-between gap-2 pt-0.5 border-t border-border/50 dark:border-slate-800">
-          <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+          <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
             <span className={`flex items-center gap-1 font-semibold ${
               isUrgent ? 'text-rose-400' : isWarning ? 'text-amber-400' : ''
             }`}>
               <Clock className="w-3 h-3" />
               {elapsed(order.createdAt)}
             </span>
-            <span className="flex items-center gap-1">
+            <span className={canPrintKitchen() ? 'flex items-center gap-1' : 'hidden'}>
               <Printer className="w-3 h-3" />
               {printCount === 1 ? 'Printed' : `×${printCount}`}
             </span>
@@ -221,6 +243,7 @@ function TicketRow({
             className="h-7 px-2.5 text-xs font-bold gap-1.5 rounded-lg border-border/80 hover:bg-muted/60"
             onClick={onReprint}
             title="Reprint kitchen ticket"
+            style={{ display: canPrintKitchen() ? undefined : 'none' }}
           >
             <Printer className="w-3 h-3" />
             Print
@@ -281,13 +304,15 @@ export default function KDSPage() {
       } else {
         all = await fetchStationOrders(selectedStationId, true);
       }
-      const active = all.filter(o => !['COMPLETED', 'CANCELLED'].includes(o.status));
+      const active = all.filter(o => !['COMPLETED', 'CANCELLED', 'VOIDED', 'SERVED'].includes(o.status));
       setTicketLog(prev => {
-        const loggedIds = new Set(prev.map(e => e.order.id));
-        const newEntries: TicketLog[] = active
-          .filter(o => !loggedIds.has(o.id))
-          .map(o => ({ order: normalizeSocketOrder(o), printedAt: new Date(), printCount: 0 }));
-        return newEntries.length ? [...newEntries.reverse(), ...prev] : prev;
+        const previous = new Map(prev.map(entry => [entry.order.id, entry]));
+        return active.map(o => ({
+          printedAt: new Date(),
+          printCount: 0,
+          ...previous.get(o.id),
+          order: normalizeSocketOrder(o),
+        })).reverse();
       });
     } catch (err) {
       console.error('KDS load error:', err);
@@ -332,7 +357,9 @@ export default function KDSPage() {
       ? newOrder.items
       : newOrder.items.filter((i: any) => i.kitchenStationId === selectedStationId);
     if (stationItems.length === 0) return; // nothing for this station
-    playChime();
+    const settings = readRestaurantSettings();
+    if (settings.enableSounds) playChime();
+    if (settings.enableNotifications) toast(`New order #${newOrder.orderNumber}`);
     setTicketLog(prev => {
       if (prev.some(e => e.order.id === newOrder.id)) return prev;
       printedIds.current.add(newOrder.id);
@@ -343,6 +370,7 @@ export default function KDSPage() {
   // update order data in log on status changes
   useSocketEvent('order:statusChanged', () => loadOrders());
   useSocketEvent('order:updated', () => loadOrders());
+  useSocketEvent('payment:completed', () => loadOrders());
 
   const handleReprint = (entry: TicketLog) => {
     printKitchenTicket(entry.order, {
@@ -372,8 +400,8 @@ export default function KDSPage() {
 
   const FILTER_TABS = [
     { key: 'all',      label: 'All',      icon: null },
-    { key: 'DINE_IN',  label: 'Dine In',  icon: <UtensilsCrossed className="w-3.5 h-3.5" /> },
-    { key: 'TAKEAWAY', label: 'Takeaway', icon: <Package className="w-3.5 h-3.5" /> },
+    { key: 'DINE_IN',  label: 'Dine in',  icon: <UtensilsCrossed className="w-3.5 h-3.5" /> },
+    { key: 'TAKEAWAY', label: 'Parcel', icon: <Package className="w-3.5 h-3.5" /> },
     { key: 'DELIVERY', label: 'Delivery', icon: <Bike className="w-3.5 h-3.5" /> },
   ] as const;
 
@@ -382,27 +410,27 @@ export default function KDSPage() {
       {/* ── Header ─────────────────────────────────────────────────────────── */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
-          <div className="h-12 w-12 rounded-2xl bg-primary/10 flex items-center justify-center text-primary shadow-sm">
-            <ReceiptText className="h-6 w-6 stroke-[2.5]" />
+          <div className="h-12 w-12 rounded-2xl bg-primary/10 flex items-center justify-center text-primary">
+            <ReceiptText className="h-6 w-6" />
           </div>
           <div>
             <div className="flex items-center gap-2.5">
-              <h1 className="text-2xl sm:text-3xl font-black tracking-tight">Kitchen Tickets</h1>
-              <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/25">
-                <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+              <h1 className="text-2xl sm:text-3xl font-semibold">Food to cook</h1>
+              <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-sm font-medium bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25">
+                <span className="h-2 w-2 rounded-full bg-emerald-400 " />
                 Live
               </span>
             </div>
             <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
-              Orders auto-print to kitchen on arrival — reprint any ticket below
+              New orders show up here by themselves
             </p>
           </div>
         </div>
 
         {/* Station selector + Filter tabs + refresh */}
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="grid grid-cols-[minmax(0,1fr)_44px] sm:flex items-center gap-2 sm:flex-wrap min-w-0">
         {/* Kitchen Station Selector — always shown so staff can pick their station */}
-          <div className="relative">
+          <div className="relative col-span-2 sm:col-span-1">
               <button
                 id="kds-station-selector"
                 onClick={() => setStationDropdownOpen(o => !o)}
@@ -418,7 +446,7 @@ export default function KDSPage() {
                     {selectedStation.name}
                   </>
                 ) : (
-                  <span>All Kitchens</span>
+                  <span>All counters</span>
                 )}
                 <ChevronDown className="w-3 h-3 text-muted-foreground ml-0.5" />
               </button>
@@ -434,10 +462,10 @@ export default function KDSPage() {
                       className={`w-full flex items-center gap-2 px-3 py-2 text-xs font-bold text-left hover:bg-muted/60 transition-colors ${selectedStationId === 'all' ? 'text-primary bg-primary/5' : 'text-foreground'}`}
                     >
                       <Layers className="w-3.5 h-3.5" />
-                      All Kitchens
+                      All counters
                     </button>
                     {stations.length === 0 ? (
-                      <p className="px-3 py-2 text-[11px] text-muted-foreground italic">
+                      <p className="px-3 py-2 text-[13px] text-muted-foreground italic">
                         No stations yet — add them in Settings
                       </p>
                     ) : (
@@ -453,7 +481,7 @@ export default function KDSPage() {
                           />
                           {station.name}
                           {station._count && (
-                            <span className="ml-auto text-muted-foreground font-mono text-[10px]">
+                            <span className="ml-auto text-muted-foreground tabular-nums text-xs">
                               {station._count.menuItems} items
                             </span>
                           )}
@@ -465,12 +493,12 @@ export default function KDSPage() {
               )}
             </div>
 
-          <div className="flex items-center gap-1 bg-muted/60 rounded-xl p-1">
+          <div className="flex min-w-0 max-w-full overflow-x-auto items-center gap-1 bg-muted/60 rounded-xl p-1">
             {FILTER_TABS.map(tab => (
               <button
                 key={tab.key}
                 onClick={() => setFilter(tab.key)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                className={`flex shrink-0 whitespace-nowrap min-h-10 items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
                   filter === tab.key
                     ? 'bg-background shadow text-foreground'
                     : 'text-muted-foreground hover:text-foreground'
@@ -478,7 +506,7 @@ export default function KDSPage() {
               >
                 {tab.icon}
                 {tab.label}
-                <span className={`ml-0.5 px-1.5 py-0 rounded-full text-[10px] font-mono font-black ${
+                <span className={`ml-0.5 px-1.5 py-0 rounded-full text-xs tabular-nums font-semibold ${
                   filter === tab.key ? 'bg-primary/15 text-primary' : 'bg-muted text-muted-foreground'
                 }`}>
                   {counts[tab.key]}
@@ -489,7 +517,7 @@ export default function KDSPage() {
           <Button
             variant="outline"
             size="icon"
-            className="h-9 w-9 rounded-xl shrink-0 border-border/80"
+            className="h-11 w-11 sm:h-9 sm:w-9 rounded-xl shrink-0 border-border/80"
             title="Refresh"
             onClick={() => loadOrders()}
           >
@@ -509,10 +537,10 @@ export default function KDSPage() {
           }}
         >
           <span
-            className="h-2.5 w-2.5 rounded-full animate-pulse"
+            className="h-2.5 w-2.5 rounded-full "
             style={{ backgroundColor: selectedStation.color }}
           />
-          Viewing: <span className="font-black">{selectedStation.name}</span>
+          Viewing: <span className="font-semibold">{selectedStation.name}</span>
           {selectedStation.description && (
             <span className="text-muted-foreground font-normal ml-1">— {selectedStation.description}</span>
           )}
@@ -520,23 +548,23 @@ export default function KDSPage() {
       )}
 
       {/* ── Info strip ─────────────────────────────────────────────────────── */}
-      <div className="flex flex-wrap items-center gap-3 px-3 py-2 rounded-xl bg-card/70 border border-border/70 text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-3 px-4 py-3 rounded-xl bg-card border border-border/70 text-sm text-muted-foreground">
         <div className="flex items-center gap-1.5 font-semibold text-foreground">
-          <Printer className="w-3.5 h-3.5 text-primary" />
-          Auto-Print Mode
+          <Printer className="w-4 h-4 text-primary" />
+          {canPrintKitchen() ? 'Prints by itself' : 'Live screen'}
         </div>
         <span className="h-3 w-px bg-border/60 hidden sm:block" />
-        <span>New orders trigger the system print dialog automatically</span>
+        <span>{canPrintKitchen() ? 'Each new order opens the print window' : 'Printing happens on the main computer'}</span>
         <span className="h-3 w-px bg-border/60 hidden sm:block" />
         <div className="flex items-center gap-3">
-          <span className="flex items-center gap-1 text-emerald-400 font-semibold">
-            <span className="h-2 w-2 rounded-full bg-emerald-400" /> &lt;10 min
+          <span className="flex items-center gap-1.5 text-foreground">
+            <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" /> New
           </span>
-          <span className="flex items-center gap-1 text-amber-400 font-semibold">
-            <span className="h-2 w-2 rounded-full bg-amber-400" /> &gt;10 min
+          <span className="flex items-center gap-1.5 text-foreground">
+            <span className="h-2.5 w-2.5 rounded-full bg-amber-500" /> Waiting 10+ min
           </span>
-          <span className="flex items-center gap-1 text-rose-400 font-semibold">
-            <span className="h-2 w-2 rounded-full bg-rose-400 animate-pulse" /> &gt;20 min urgent
+          <span className="flex items-center gap-1.5 text-foreground">
+            <span className="h-2.5 w-2.5 rounded-full bg-rose-500" /> Late, 20+ min
           </span>
         </div>
       </div>
@@ -545,26 +573,22 @@ export default function KDSPage() {
       {loading ? (
         <div className="flex flex-col items-center justify-center py-24 gap-3 text-muted-foreground">
           <div className="h-9 w-9 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-          <p className="text-sm font-semibold">Loading tickets...</p>
+          <p className="text-base">Loading</p>
         </div>
       ) : filtered.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-24 text-center rounded-2xl border border-dashed border-border/60 bg-card/50">
           <div className="h-16 w-16 rounded-2xl bg-muted/50 flex items-center justify-center text-muted-foreground/40 mb-4">
             <ChefHat className="h-8 w-8" />
           </div>
-          <h3 className="text-base font-bold text-foreground">No tickets yet</h3>
+          <h3 className="text-lg font-semibold text-foreground">Nothing to cook right now</h3>
           <p className="text-sm text-muted-foreground max-w-xs mt-1">
             {selectedStation
-              ? `${selectedStation.name} is clear! Orders routed here will appear in real time.`
-              : 'Kitchen is clear! New orders will automatically print and appear here in real time.'}
+              ? `New orders for ${selectedStation.name} will show up here`
+              : 'New orders will show up here'}
           </p>
-          <div className="mt-4 flex items-center gap-2 px-4 py-2 rounded-xl bg-primary/8 border border-primary/20 text-xs font-semibold text-primary">
-            <Flame className="w-3.5 h-3.5" />
-            Waiting for orders…
-          </div>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3 items-start">
+        <div className="grid gap-3 items-start" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 340px), 1fr))' }}>
           {filtered.map(entry => (
             <TicketRow
               key={entry.order.id}
@@ -572,6 +596,7 @@ export default function KDSPage() {
               stationColor={selectedStation?.color}
               stationId={selectedStation?.id}
               onReprint={() => handleReprint(entry)}
+              onUpdated={() => void loadOrders()}
             />
           ))}
         </div>

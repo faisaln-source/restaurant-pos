@@ -1,6 +1,6 @@
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
-  LayoutDashboard, ShoppingCart, UtensilsCrossed, TableProperties,
+  LayoutDashboard, ShoppingCart, UtensilsCrossed, Package, Contact, Receipt, TableProperties,
   Monitor, Users, BarChart3, Settings, LogOut, ChefHat, User, Sparkles, MoreVertical,
   Sun, Moon, Power,
 } from 'lucide-react';
@@ -17,15 +17,19 @@ import {
 import { useTheme } from '@/lib/theme';
 import toast from 'react-hot-toast';
 import type { UserProfile } from '@/lib/types';
+import { canAccessPage } from '@/lib/permissions';
+import { useRestaurantSettings } from '@/lib/settings';
 
 type Role = UserProfile['role'];
 
 const navItems: { to: string; icon: typeof LayoutDashboard; label: string; roles: Role[]; badge?: string }[] = [
   { to: '/dashboard', icon: LayoutDashboard, label: 'Dashboard', roles: ['ADMIN', 'MANAGER', 'CASHIER', 'WAITER'] },
   { to: '/orders',    icon: ShoppingCart,    label: 'Orders',    roles: ['ADMIN', 'MANAGER', 'CASHIER', 'WAITER'] },
-  { to: '/kiosk',     icon: Sparkles,        label: 'Customer Kiosk', roles: ['ADMIN', 'MANAGER', 'CASHIER', 'WAITER'], badge: 'Kiosk' },
+  { to: '/bills',     icon: Receipt,         label: 'Bills',     roles: ['ADMIN', 'MANAGER', 'CASHIER', 'WAITER'] },
   { to: '/tables',    icon: TableProperties, label: 'Tables',    roles: ['ADMIN', 'MANAGER', 'CASHIER', 'WAITER'] },
   { to: '/menu',      icon: UtensilsCrossed, label: 'Menu',      roles: ['ADMIN', 'MANAGER'] },
+  { to: '/inventory', icon: Package,         label: 'Stock', roles: ['ADMIN', 'MANAGER'] },
+  { to: '/customers', icon: Contact,         label: 'Customers', roles: ['ADMIN', 'MANAGER'] },
   { to: '/kds',       icon: Monitor,         label: 'Kitchen',   roles: ['ADMIN', 'MANAGER', 'KITCHEN'], badge: 'Live' },
   { to: '/staff',     icon: Users,           label: 'Staff',     roles: ['ADMIN', 'MANAGER'] },
   { to: '/reports',   icon: BarChart3,       label: 'Reports',   roles: ['ADMIN', 'MANAGER'] },
@@ -48,10 +52,10 @@ export default function Sidebar() {
     }
   };
 
-  const visibleItems = navItems.filter((item) => item.roles.includes(userRole));
+  const visibleItems = navItems.filter((item) => canAccessPage(userRole, item.to));
 
   return (
-    <aside className="w-[240px] flex-shrink-0 hidden md:flex flex-col h-full border-r border-border bg-card/60 backdrop-blur-md select-none transition-all duration-300">
+    <aside className="w-[240px] flex-shrink-0 hidden md:flex flex-col h-full border-r border-border bg-card/60 backdrop-blur-md select-none transition-colors duration-300">
       <SidebarContent visibleItems={visibleItems} profile={profile} handleLogout={handleLogout} />
     </aside>
   );
@@ -70,6 +74,7 @@ export function SidebarContent({
 }) {
   const navigate = useNavigate();
   const { theme, toggleTheme } = useTheme();
+  const { restaurantName } = useRestaurantSettings();
 
   return (
     <div className="flex flex-col h-full w-full">
@@ -80,10 +85,10 @@ export function SidebarContent({
         </div>
         <div className="flex flex-col">
           <div className="flex items-center gap-1.5">
-            <span className="text-base font-bold tracking-tight text-foreground">RestoPOS</span>
+            <span className="text-base font-bold tracking-tight text-foreground truncate max-w-[150px]" title={restaurantName}>{restaurantName}</span>
             <span className="flex h-1.5 w-1.5 rounded-full bg-emerald-500 shadow-[0_0_6px] shadow-emerald-500" />
           </div>
-          <span className="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">Point of Sale</span>
+          <span className="text-xs font-semibold text-muted-foreground uppercase">Point of Sale</span>
         </div>
       </div>
 
@@ -95,7 +100,7 @@ export function SidebarContent({
             to={to}
             onClick={onItemClick}
             className={({ isActive }) =>
-              `group relative flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-150 ${
+              `group relative flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors duration-150 ${
                 isActive
                   ? 'bg-primary/15 text-primary font-semibold shadow-xs'
                   : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
@@ -114,7 +119,7 @@ export function SidebarContent({
                   <span className="truncate">{label}</span>
                 </div>
                 {badge && (
-                  <Badge variant="secondary" className="text-[10px] py-0 px-1.5 h-4 bg-emerald-500/15 text-emerald-400 border-none font-medium">
+                  <Badge variant="secondary" className="text-xs py-0 px-1.5 h-4 bg-emerald-500/15 text-emerald-400 border-none font-medium">
                     {badge}
                   </Badge>
                 )}
@@ -146,7 +151,7 @@ export function SidebarContent({
                     {profile?.name ?? 'User'}
                   </span>
                   <div className="flex items-center gap-1">
-                    <span className="text-[10px] text-muted-foreground uppercase tracking-wider">
+                    <span className="text-xs text-muted-foreground">
                       {profile?.role ?? 'Staff'}
                     </span>
                   </div>
@@ -163,7 +168,7 @@ export function SidebarContent({
               </div>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => navigate('/settings')} className="cursor-pointer">
+            <DropdownMenuItem disabled={profile?.role !== 'ADMIN'} onClick={() => navigate('/settings')} className="cursor-pointer">
               <Settings className="mr-2 h-4 w-4" />
               <span>Settings</span>
             </DropdownMenuItem>

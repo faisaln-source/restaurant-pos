@@ -4,87 +4,108 @@ import bcrypt from 'bcryptjs';
 
 const prisma = new PrismaClient();
 
+const isProduction = process.env.NODE_ENV === 'production';
+const seedCredential = (name: string, developmentValue: string) => {
+  const value = process.env[name]?.trim();
+  if (isProduction && !value) throw new Error(`Missing required production seed credential: ${name}`);
+  return value || developmentValue;
+};
+
 async function main() {
   console.log('🌱 Seeding database...\n');
 
   // ── Admin user ──────────────────────────────────────────────────────────
-  const adminHash = await bcrypt.hash('admin123', 12);
-  const adminPin = await bcrypt.hash('0000', 12);
+  const adminEmail = seedCredential('SEED_ADMIN_EMAIL', 'admin@restaurant.com');
+  const adminPassword = seedCredential('SEED_ADMIN_PASSWORD', 'admin123');
+  const adminPinValue = seedCredential('SEED_ADMIN_PIN', '0000');
+  const adminHash = await bcrypt.hash(adminPassword, 12);
+  const adminPin = await bcrypt.hash(adminPinValue, 12);
 
   const admin = await prisma.user.upsert({
-    where: { email: 'admin@restaurant.com' },
+    where: { email: adminEmail },
     update: {},
     create: {
       name: 'Admin User',
-      email: 'admin@restaurant.com',
+      email: adminEmail,
       passwordHash: adminHash,
       pin: adminPin,
       role: Role.ADMIN,
     },
   });
-  console.log(`✅ Admin: ${admin.email} (password: admin123, pin: 0000)`);
+  console.log(`✅ Admin: ${admin.email}`);
 
   // ── Manager ─────────────────────────────────────────────────────────────
-  const managerHash = await bcrypt.hash('manager123', 12);
+  const managerEmail = seedCredential('SEED_MANAGER_EMAIL', 'manager@restaurant.com');
+  const managerPassword = seedCredential('SEED_MANAGER_PASSWORD', 'manager123');
+  const managerHash = await bcrypt.hash(managerPassword, 12);
   const manager = await prisma.user.upsert({
-    where: { email: 'manager@restaurant.com' },
+    where: { email: managerEmail },
     update: {},
     create: {
       name: 'Manager User',
-      email: 'manager@restaurant.com',
+      email: managerEmail,
       passwordHash: managerHash,
       role: Role.MANAGER,
     },
   });
-  console.log(`✅ Manager: ${manager.email} (password: manager123)`);
+  console.log(`✅ Manager: ${manager.email}`);
 
   // ── Cashier ─────────────────────────────────────────────────────────────
-  const cashierHash = await bcrypt.hash('cashier123', 12);
-  const cashierPin = await bcrypt.hash('1234', 12);
+  const cashierEmail = seedCredential('SEED_CASHIER_EMAIL', 'cashier@restaurant.com');
+  const cashierPassword = seedCredential('SEED_CASHIER_PASSWORD', 'cashier123');
+  const cashierPinValue = seedCredential('SEED_CASHIER_PIN', '1234');
+  const cashierHash = await bcrypt.hash(cashierPassword, 12);
+  const cashierPin = await bcrypt.hash(cashierPinValue, 12);
   const cashier = await prisma.user.upsert({
-    where: { email: 'cashier@restaurant.com' },
+    where: { email: cashierEmail },
     update: {},
     create: {
       name: 'Cashier User',
-      email: 'cashier@restaurant.com',
+      email: cashierEmail,
       passwordHash: cashierHash,
       pin: cashierPin,
       role: Role.CASHIER,
     },
   });
-  console.log(`✅ Cashier: ${cashier.email} (password: cashier123, pin: 1234)`);
+  console.log(`✅ Cashier: ${cashier.email}`);
 
   // ── Kitchen Staff ────────────────────────────────────────────────────────
-  const kitchenHash = await bcrypt.hash('kitchen123', 12);
-  const kitchenPin = await bcrypt.hash('5678', 12);
+  const kitchenEmail = seedCredential('SEED_KITCHEN_EMAIL', 'kitchen@restaurant.com');
+  const kitchenPassword = seedCredential('SEED_KITCHEN_PASSWORD', 'kitchen123');
+  const kitchenPinValue = seedCredential('SEED_KITCHEN_PIN', '5678');
+  const kitchenHash = await bcrypt.hash(kitchenPassword, 12);
+  const kitchenPin = await bcrypt.hash(kitchenPinValue, 12);
   await prisma.user.upsert({
-    where: { email: 'kitchen@restaurant.com' },
+    where: { email: kitchenEmail },
     update: {},
     create: {
       name: 'Kitchen Staff',
-      email: 'kitchen@restaurant.com',
+      email: kitchenEmail,
       passwordHash: kitchenHash,
       pin: kitchenPin,
       role: Role.KITCHEN,
     },
   });
-  console.log(`✅ Kitchen: kitchen@restaurant.com (password: kitchen123, pin: 5678)`);
+  console.log(`✅ Kitchen: ${kitchenEmail}`);
 
   // ── Waiter ───────────────────────────────────────────────────────────────
-  const waiterHash = await bcrypt.hash('waiter123', 12);
-  const waiterPin = await bcrypt.hash('9999', 12);
+  const waiterEmail = seedCredential('SEED_WAITER_EMAIL', 'waiter@restaurant.com');
+  const waiterPassword = seedCredential('SEED_WAITER_PASSWORD', 'waiter123');
+  const waiterPinValue = seedCredential('SEED_WAITER_PIN', '9999');
+  const waiterHash = await bcrypt.hash(waiterPassword, 12);
+  const waiterPin = await bcrypt.hash(waiterPinValue, 12);
   await prisma.user.upsert({
-    where: { email: 'waiter@restaurant.com' },
+    where: { email: waiterEmail },
     update: {},
     create: {
       name: 'Waiter User',
-      email: 'waiter@restaurant.com',
+      email: waiterEmail,
       passwordHash: waiterHash,
       pin: waiterPin,
       role: Role.WAITER,
     },
   });
-  console.log(`✅ Waiter: waiter@restaurant.com (password: waiter123, pin: 9999)`);
+  console.log(`✅ Waiter: ${waiterEmail}`);
 
   // ── Tables ────────────────────────────────────────────────────────────────
   const tables = [
@@ -157,12 +178,7 @@ async function main() {
 
   console.log('\n🎉 Seed complete!\n');
   console.log('─────────────────────────────────────');
-  console.log('Quick Login Credentials:');
-  console.log('  Admin    → admin@restaurant.com / admin123 / PIN: 0000');
-  console.log('  Manager  → manager@restaurant.com / manager123');
-  console.log('  Cashier  → cashier@restaurant.com / cashier123 / PIN: 1234');
-  console.log('  Kitchen  → kitchen@restaurant.com / kitchen123 / PIN: 5678');
-  console.log('  Waiter   → waiter@restaurant.com / waiter123 / PIN: 9999');
+  if (!isProduction) console.log('Development seed credentials are configured locally.');
   console.log('─────────────────────────────────────\n');
 }
 

@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual, randomBytes } from 'crypto';
+import { createHash, createPrivateKey, sign as cryptoSign, timingSafeEqual, randomBytes } from 'crypto';
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
@@ -34,7 +34,7 @@ export type VerifyResult =
 // ─── Constants ─────────────────────────────────────────────────────────────
 
 const ALGORITHM = 'sha256';
-const KEY_PREFIX = 'RPOS';
+const KEY_PREFIX = 'RPOS2';
 const SEPARATOR = '.';
 
 // ─── Core helpers ──────────────────────────────────────────────────────────
@@ -44,7 +44,9 @@ const SEPARATOR = '.';
  * Returns the signature as a hex string.
  */
 function sign(payload: string, secret: string): string {
-  return createHmac(ALGORITHM, secret).update(payload).digest('hex');
+  const seed = createHash('sha256').update(secret).digest();
+  const key = createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), seed]), format: 'der', type: 'pkcs8' });
+  return cryptoSign(null, Buffer.from(payload), key).toString('hex');
 }
 
 /**

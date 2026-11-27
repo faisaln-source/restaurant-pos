@@ -30,10 +30,17 @@ export function calculateEffectiveItemPrice(
     dailyPrice?: Decimal | number | null;
     dayPrices?: any;
     dailyPriceDate?: string | null;
+    offerPrice?: Decimal | number | null;
+    offerEndsAt?: Date | null;
   },
   date = new Date()
 ): Decimal {
   const basePrice = item.price instanceof Decimal ? item.price : new Decimal(item.price);
+
+  // A leftover-food offer wins over every other price until it ends.
+  if (item.offerPrice != null && item.offerEndsAt && item.offerEndsAt > date) {
+    return item.offerPrice instanceof Decimal ? item.offerPrice : new Decimal(item.offerPrice);
+  }
 
   if (!item.isVariablePrice) {
     return basePrice;

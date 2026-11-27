@@ -31,7 +31,7 @@ export function LicenseActivationScreen({ onActivated, initialReason, clockTampe
           <h1 className="text-2xl font-black text-foreground">System Clock Issue</h1>
           <div className="bg-destructive/10 border border-destructive/30 rounded-2xl p-5 text-left space-y-3">
             <p className="text-sm font-semibold text-destructive">
-              🚨 Clock tampering detected
+              The computer clock looks wrong
             </p>
             <p className="text-sm text-muted-foreground">
               The system date has been moved backward since your last license check.

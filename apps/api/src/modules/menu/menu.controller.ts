@@ -42,6 +42,7 @@ export async function deleteCategory(req: Request, res: Response) {
 export async function listMenuItems(req: Request, res: Response) {
   const q = req.query;
   const filters = {
+    current: q.current === 'true',
     categoryId: typeof q.categoryId === 'string' ? q.categoryId : undefined,
     isAvailable: typeof q.isAvailable === 'string' ? q.isAvailable === 'true' : undefined,
     isVeg: typeof q.isVeg === 'string' ? q.isVeg === 'true' : undefined,
@@ -121,7 +122,7 @@ export async function uploadImage(req: Request, res: Response) {
     buffer = Buffer.from(image, 'base64');
   }
 
-  const uploadsDir = path.join(process.cwd(), 'uploads');
+  const uploadsDir = process.env.UPLOADS_DIR || path.join(process.cwd(), 'uploads');
   if (!fs.existsSync(uploadsDir)) {
     fs.mkdirSync(uploadsDir, { recursive: true });
   }
@@ -130,7 +131,7 @@ export async function uploadImage(req: Request, res: Response) {
   const filePath = path.join(uploadsDir, safeName);
   await fs.promises.writeFile(filePath, buffer);
 
-  const fileUrl = `${req.protocol}://${req.get('host')}/uploads/${safeName}`;
+  const fileUrl = `/uploads/${safeName}`;
   res.json({ success: true, url: fileUrl });
 }
 

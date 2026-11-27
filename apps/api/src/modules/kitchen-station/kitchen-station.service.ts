@@ -1,8 +1,10 @@
 import prisma from '../../lib/prisma';
+import { ensureMainKitchenRouting, getMainKitchen, isMainKitchenName, MAIN_KITCHEN_NAME } from '../../lib/main-kitchen';
 import { notFoundError, badRequest } from '../../lib/errors';
 import type { CreateKitchenStationInput, UpdateKitchenStationInput } from './kitchen-station.schema';
 
 export async function listKitchenStations() {
+  await ensureMainKitchenRouting();
   return prisma.kitchenStation.findMany({
     orderBy: { displayOrder: 'asc' },
     include: { _count: { select: { menuItems: true } } },
@@ -24,26 +26,30 @@ export async function getKitchenStationById(id: string) {
 }
 
 export async function createKitchenStation(input: CreateKitchenStationInput) {
+  if (isMainKitchenName(input.name)) throw badRequest('Main Kitchen is the built-in default station.');
   return prisma.kitchenStation.create({ data: input });
 }
 
 export async function updateKitchenStation(id: string, input: UpdateKitchenStationInput) {
   const existing = await prisma.kitchenStation.findUnique({ where: { id } });
   if (!existing) throw notFoundError('Kitchen station not found');
-  return prisma.kitchenStation.update({ where: { id }, data: input });
+  if (isMainKitchenName(existing.name) && (input.isActive === false || (input.name !== undefined && !isMainKitchenName(input.name)))) {
+    throw badRequest('Main Kitchen is the default station and cannot be renamed or deactivated.');
+  }
+  if (!isMainKitchenName(existing.name) && input.name !== undefined && isMainKitchenName(input.name)) throw badRequest('Main Kitchen is reserved for the default station.');
+  return prisma.kitchenStation.update({ where: { id }, data: { ...input, ...(isMainKitchenName(existing.name) && input.name !== undefined ? { name: MAIN_KITCHEN_NAME } : {}) } });
 }
 
 export async function deleteKitchenStation(id: string) {
   const existing = await prisma.kitchenStation.findUnique({ where: { id } });
   if (!existing) throw notFoundError('Kitchen station not found');
 
-  // Unassign items from this station before deleting
-  await prisma.menuItem.updateMany({
-    where: { kitchenStationId: id },
-    data: { kitchenStationId: null },
+  if (isMainKitchenName(existing.name)) throw badRequest('Main Kitchen is the default station and cannot be deleted.');
+  return prisma.$transaction(async tx => {
+    const main = await getMainKitchen(tx);
+    await tx.menuItem.updateMany({ where: { kitchenStationId: id }, data: { kitchenStationId: main.id } });
+    return tx.kitchenStation.delete({ where: { id } });
   });
-
-  return prisma.kitchenStation.delete({ where: { id } });
 }
 
 /**

@@ -31,6 +31,7 @@ export async function addStaffMember(data: {
     pin: data.pin,
     password: 'Staff1234!', // default password for staff
   });
+  window.dispatchEvent(new Event('staff:changed'));
   return result.id;
 }
 
@@ -40,16 +41,19 @@ export async function updateStaffMember(
   data: Partial<Pick<UserProfile, 'name' | 'role' | 'pin' | 'isActive'>>,
 ): Promise<void> {
   await api.patch(`/api/staff/${id}`, data);
+  window.dispatchEvent(new Event('staff:changed'));
 }
 
 // ── Toggle active status ───────────────────────────────────────────────────
 export async function toggleStaffActive(id: string, isActive: boolean): Promise<void> {
   await api.patch(`/api/staff/${id}`, { isActive });
+  window.dispatchEvent(new Event('staff:changed'));
 }
 
 // ── Delete staff member ────────────────────────────────────────────────────
 export async function deleteStaffMember(id: string): Promise<void> {
   await api.delete(`/api/staff/${id}`);
+  window.dispatchEvent(new Event('staff:changed'));
 }
 
 // ── Shifts ─────────────────────────────────────────────────────────────────

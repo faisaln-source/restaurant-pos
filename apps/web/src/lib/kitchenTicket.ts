@@ -5,6 +5,10 @@
  */
 import type { Order, Payment } from './types';
 import { openExternalUrl } from './tauri';
+import { Capacitor } from '@capacitor/core';
+import { useAuthStore } from '../store/authStore';
+import { savedPrinter, printSavedHtml } from './printer';
+import toast from 'react-hot-toast';
 
 export interface PrintKitchenTicketOptions {
   restaurantName?: string;
@@ -21,6 +25,7 @@ function esc(s: string): string {
     .replace(/&/g, '&amp;').replace(/</g, '&lt;')
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
+export { esc as escapeHtml };
 
 function fmtTime(iso?: string | null) {
   if (!iso) return '';
@@ -40,25 +45,8 @@ function typeLabel(t: string) {
 }
 
 // ── shared popup helper ───────────────────────────────────────────────────────
-function openPrintWindow(html: string) {
-  const win = window.open('', '_blank', 'width=302,height=700,toolbar=0,menubar=0,scrollbars=0,status=0');
-  if (!win) {
-    const iframe = document.createElement('iframe');
-    iframe.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;border:none;';
-    document.body.appendChild(iframe);
-    iframe.contentDocument?.write(html);
-    iframe.contentDocument?.close();
-    iframe.contentWindow?.focus();
-    iframe.contentWindow?.print();
-    setTimeout(() => document.body.removeChild(iframe), 3000);
-    return;
-  }
-  win.document.write(html);
-  win.document.close();
-  win.focus();
-  const doPrint = () => { win.print(); setTimeout(() => win.close(), 600); };
-  win.onload = doPrint;
-  setTimeout(() => { if (!win.closed) doPrint(); }, 900);
+function openPrintWindow(html: string, kind: 'kitchen' | 'receipt' = 'kitchen') {
+  void printSavedHtml(html, kind).catch(error => toast.error(error.message || 'Could not submit print job'));
 }
 
 // ── build kitchen ticket HTML ─────────────────────────────────────────────────
@@ -77,7 +65,7 @@ function buildTicketHtml(order: Order, restName: string, copy: string, stationId
   const itemRows = active.map(item => `
     <tr>
       <td class="qty">${item.quantity}&times;</td>
-      <td class="name">${esc(item.menuItemName || 'Item')}</td>
+      <td class="name">${esc(item.menuItemName || 'Item')}${(item as { isParcel?: boolean }).isParcel ? ' <strong>[PARCEL]</strong>' : ''}</td>
     </tr>
     ${item.note ? `<tr><td></td><td class="note">&#8627;&nbsp;${esc(item.note)}</td></tr>` : ''}
   `).join('');
@@ -211,6 +199,7 @@ ${order.note ? `<hr class="rule-dash"/><div class="order-note">&#9888;&nbsp;${es
 
 // ── print entry point ────────────────────────────────────────────────────────
 export function printKitchenTicket(order: Order, opts: PrintKitchenTicketOptions = {}): void {
+  if (Capacitor.isNativePlatform() || useAuthStore.getState().profile?.role === 'WAITER') return;
   const restName = opts.restaurantName ?? (() => {
     try {
       const s = localStorage.getItem('pos_settings');
@@ -246,9 +235,10 @@ export function printSeatBill(opts: {
   restName?: string;
   sub: number;
   tax: number;
+  extraCharges?: number;
   total: number;
 }): void {
-  const { items, seatNumber, tableName, restName = 'Restaurant', sub, tax, total } = opts;
+  const { items, seatNumber, tableName, restName = 'Restaurant', sub, tax, extraCharges = 0, total } = opts;
 
   const rows = items.map(i => `
     <tr>
@@ -306,6 +296,7 @@ ${tableName ? `<div class="meta">Table: <strong>${esc(tableName)}</strong></div>
 <hr class="rule-dash"/>
 <table class="totals">
   <tr><td class="tl">Subtotal</td><td class="tv">&#8377;${sub.toFixed(2)}</td></tr>
+  ${extraCharges > 0 ? `<tr><td class="tl">Extra Charges</td><td class="tv">&#8377;${extraCharges.toFixed(2)}</td></tr>` : ''}
   <tr><td class="tl">Tax (5%)</td><td class="tv">&#8377;${tax.toFixed(2)}</td></tr>
   <tr class="grand"><td>TOTAL</td><td class="tv">&#8377;${total.toFixed(2)}</td></tr>
 </table>
@@ -314,7 +305,7 @@ ${tableName ? `<div class="meta">Table: <strong>${esc(tableName)}</strong></div>
 </body>
 </html>`;
 
-  openPrintWindow(html);
+  openPrintWindow(html, 'receipt');
 }
 
 // ── WhatsApp share ────────────────────────────────────────────────────────────
@@ -376,11 +367,11 @@ export async function shareOrderOnWhatsApp(
   const activeItems = (order.items || []).filter(i => i && i.status !== 'CANCELLED');
 
   // Financial calculations with safe defaults
-  const subtotal = Number(order.subtotal) != null && !isNaN(Number(order.subtotal))
+  const subtotal = order.subtotal != null && !isNaN(Number(order.subtotal))
     ? Number(order.subtotal)
     : activeItems.reduce((acc, it) => acc + (Number(it.totalPrice) || 0), 0);
 
-  const taxAmount = Number(order.taxAmount) != null && !isNaN(Number(order.taxAmount))
+  const taxAmount = order.taxAmount != null && !isNaN(Number(order.taxAmount))
     ? Number(order.taxAmount)
     : 0;
 
@@ -391,16 +382,19 @@ export async function shareOrderOnWhatsApp(
   const discountAmount = Number(order.discountAmount) || 0;
   const extraCharges = Number(order.extraCharges) || 0;
   const tipAmount = Number(payment?.tip) || 0;
-  const totalAmount = Number(order.totalAmount) != null && !isNaN(Number(order.totalAmount))
+  const totalAmount = order.totalAmount != null && !isNaN(Number(order.totalAmount))
     ? Number(order.totalAmount)
     : (subtotal + taxAmount + extraCharges - discountAmount);
 
-  const grandFinal = (payment?.amount != null && !isNaN(Number(payment.amount)))
+  const paidAmount = payment?.amount != null && !isNaN(Number(payment.amount))
     ? Number(payment.amount)
-    : totalAmount;
+    : null;
+  // A payment can cover only selected seats; it must not replace the bill total.
+  const grandFinal = totalAmount + tipAmount;
+  const isPartialSettlement = paidAmount !== null && Math.abs(paidAmount - totalAmount) > 0.01;
 
   // Receipt formatting matching the on-screen simulated receipt
-  const w = 32;
+  const w = 40;
   const sep = '-'.repeat(w);
   const dsep = '='.repeat(w);
 
@@ -421,8 +415,8 @@ export async function shareOrderOnWhatsApp(
   if (phoneContact) receiptLines.push(center(`Tel: ${phoneContact}`));
   receiptLines.push(sep);
 
-  receiptLines.push(lr(`Order #${order.orderNumber}`, timeStr || ''));
-  receiptLines.push(lr(dateStr, typeLabelStr));
+  receiptLines.push(lr(`Order #${order.orderNumber}`, dateStr));
+  receiptLines.push(lr(typeLabelStr, timeStr || ''));
   if (tableName || serverName) {
     const left = tableName ? `Table: ${tableName}` : '';
     const right = serverName ? `Server: ${serverName}` : '';
@@ -432,22 +426,22 @@ export async function shareOrderOnWhatsApp(
     receiptLines.push(lr('Customer:', customerName));
   }
   receiptLines.push(sep);
-  receiptLines.push(lr('ITEM', 'QTY       AMT'));
+  receiptLines.push(lr('ITEM', 'QTY                 AMT'));
   receiptLines.push(sep);
 
   for (const item of activeItems) {
     const name = item.menuItemName || (item as any).menuItem?.name || (item as any).name || 'Dish Item';
     const qty = Number(item.quantity) || 1;
-    const lineTotal = Number(item.totalPrice) != null && !isNaN(Number(item.totalPrice))
+    const lineTotal = item.totalPrice != null && !isNaN(Number(item.totalPrice))
       ? Number(item.totalPrice)
       : (Number(item.unitPrice) || 0) * qty;
 
-    const qtyAmt = `x${qty}  ${fmt(lineTotal)}`;
-    if (name.length + qtyAmt.length + 1 <= w) {
-      receiptLines.push(lr(name, qtyAmt));
+    const itemRight = `${`x${qty}`.padStart(8)}${fmt(lineTotal).padStart(14)}`;
+    if (name.length + itemRight.length + 1 <= w) {
+      receiptLines.push(lr(name, itemRight));
     } else {
       receiptLines.push(name);
-      receiptLines.push(lr('', qtyAmt));
+      receiptLines.push(lr('', itemRight));
     }
     if (item.note) {
       receiptLines.push(` (${item.note})`);
@@ -475,6 +469,7 @@ export async function shareOrderOnWhatsApp(
 
   receiptLines.push(dsep);
   receiptLines.push(lr('TOTAL', fmt(grandFinal)));
+  if (isPartialSettlement) receiptLines.push(lr('PAID NOW', fmt(paidAmount! + tipAmount)));
   receiptLines.push(dsep);
 
   const payMethod = payment?.method || (order as any).payment?.method || null;
@@ -496,13 +491,46 @@ export async function shareOrderOnWhatsApp(
   receiptLines.push(center('Powered by RestoPOS'));
   receiptLines.push(dsep);
 
-  const fullMessage = [
+  const _legacyMessage = [
     `🧾 *TAX RECEIPT — #${order.orderNumber}*`,
     `*${restaurant}*`,
-    '```',
     receiptLines.join('\n'),
-    '```',
   ].join('\n');
+
+  const _messageLines = [
+    `*TAX RECEIPT - #${order.orderNumber}*`,
+    `*${restaurant}*`,
+    address || null,
+    phoneContact ? `Tel: ${phoneContact}` : null,
+    '------------------------------',
+    `Date: ${dateStr} ${timeStr}`.trim(),
+    `Type: ${typeLabelStr}`,
+    tableName ? `Table: ${tableName}` : null,
+    serverName ? `Server: ${serverName}` : null,
+    customerName ? `Customer: ${customerName}` : null,
+    '------------------------------',
+    ...activeItems.map(item => {
+      const name = item.menuItemName || (item as any).menuItem?.name || (item as any).name || 'Dish Item';
+      const qty = Number(item.quantity) || 1;
+      const lineTotal = item.totalPrice != null && !isNaN(Number(item.totalPrice)) ? Number(item.totalPrice) : (Number(item.unitPrice) || 0) * qty;
+      return `- ${name} x${qty}: ${fmt(lineTotal)}`;
+    }),
+    '------------------------------',
+    `Subtotal: ${fmt(subtotal)}`,
+    `Tax (${taxRate}%): ${fmt(taxAmount)}`,
+    ...(extraCharges > 0 ? [`Extra Charges: ${fmt(extraCharges)}`] : []),
+    ...(discountAmount > 0 ? [`Discount: -${fmt(discountAmount)}`] : []),
+    ...(tipAmount > 0 ? [`Tip: ${fmt(tipAmount)}`] : []),
+    `*TOTAL: ${fmt(grandFinal)}*`,
+    ...(isPartialSettlement ? [`Paid now: ${fmt(paidAmount! + tipAmount)}`] : []),
+    payMethod || payStatus ? `Payment: ${payMethod || 'UPI'} - ${payStatus || 'PAID'}` : null,
+    payment?.reference ? `Ref: ${String(payment.reference).slice(0, 30)}` : null,
+    '------------------------------',
+    'Thank you for dining with us!',
+    'Please visit again.',
+    'Powered by RestoPOS',
+  ].filter((line): line is string => Boolean(line));
+  const fullMessage = _messageLines.join('\n');
 
   const encodedText = encodeURIComponent(fullMessage);
   const waUrl = num ? `https://wa.me/${num}?text=${encodedText}` : `https://wa.me/?text=${encodedText}`;

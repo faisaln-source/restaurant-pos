@@ -5,6 +5,7 @@ use tauri_plugin_shell::ShellExt;
 mod license;
 mod commands;
 mod postgres;
+mod receipt_share;
 
 /// Holds the spawned API sidecar so we can kill it on exit.
 pub(crate) struct ApiProcess(pub(crate) Mutex<Option<tauri_plugin_shell::process::CommandChild>>);
@@ -31,6 +32,7 @@ pub fn run() {
             commands::get_license_info,
             commands::get_app_data_dir,
             commands::open_external_url,
+            receipt_share::share_receipt_image,
             commands::exit_app,
         ])
         .setup(|app| {
@@ -140,10 +142,12 @@ pub fn run() {
                                 eprintln!("[setup:migrate] Migrations applied OK");
                             }
                             Ok(s) => {
-                                eprintln!("[setup:migrate] WARN: prisma migrate exited {:?}", s.code());
+                                let _ = handle.emit("setup:error", format!("Database migration failed (exit {:?})", s.code()));
+                                return;
                             }
                             Err(e) => {
-                                eprintln!("[setup:migrate] WARN: could not run prisma: {e}");
+                                let _ = handle.emit("setup:error", format!("Could not run database migrations: {e}"));
+                                return;
                             }
                         }
                     }
@@ -225,6 +229,11 @@ fn start_api_sidecar(
 ) {
     match handle.shell().sidecar("api-server") {
         Ok(mut cmd) => {
+            if let Ok(data_dir) = handle.path().app_data_dir() {
+                cmd = cmd.env("UPLOADS_DIR", data_dir.join("uploads").to_string_lossy().to_string());
+                cmd = cmd.env("LICENSE_FILE", data_dir.join("license.key").to_string_lossy().to_string());
+                cmd = cmd.env("LICENSE_PUBLIC_KEY", env!("LICENSE_PUBLIC_KEY"));
+            }
             if let Some(url) = db_url {
                 cmd = cmd.env("DATABASE_URL", url);
             }

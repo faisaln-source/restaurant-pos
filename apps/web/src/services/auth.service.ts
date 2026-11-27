@@ -3,6 +3,7 @@
  */
 import api, {
   setAccessToken, setRefreshToken, clearTokens, getRefreshToken,
+  refreshSession,
 } from '../lib/api';
 import type { UserProfile, AuthTokens } from '../lib/types';
 
@@ -77,28 +78,11 @@ export async function changePassword(currentPassword: string, newPassword: strin
 }
 
 // ── Update profile ─────────────────────────────────────────────────────────
-export async function updateUserProfile(_uid: string, _data: Partial<UserProfile>) {
-  // The API doesn't have a dedicated profile update endpoint for self.
-  // For now, this is a no-op. Staff updates are done via the staff service.
-  // Could be extended later.
+export async function updateUserProfile(uid: string, data: Partial<UserProfile>) {
+  return api.patch<UserProfile>(`/api/staff/${uid}`, { name: data.name });
 }
 
 // ── Try to restore session from stored refresh token ───────────────────────
 export async function tryRestoreSession(): Promise<AuthTokens | null> {
-  const refreshToken = getRefreshToken();
-  if (!refreshToken) return null;
-
-  try {
-    const data = await api.post<AuthTokens>(
-      '/api/auth/refresh',
-      { refreshToken },
-      { noAuth: true },
-    );
-    setAccessToken(data.accessToken);
-    setRefreshToken(data.refreshToken);
-    return data;
-  } catch {
-    clearTokens();
-    return null;
-  }
+  return refreshSession();
 }

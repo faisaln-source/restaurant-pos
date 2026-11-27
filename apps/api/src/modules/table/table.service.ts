@@ -47,7 +47,11 @@ export async function updateTable(id: string, input: UpdateTableInput) {
 
 export async function updateTableStatus(id: string, status: TableStatus) {
   await _ensureTableExists(id);
-  return prisma.table.update({ where: { id }, data: { status } });
+  return prisma.$transaction(async tx => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`table:${id}`}))`;
+    if (status === 'AVAILABLE' && await tx.order.count({ where: { tableId: id, status: { notIn: ['COMPLETED', 'CANCELLED', 'VOIDED'] } } }) > 0) throw badRequest('This table still has unsettled orders. Settle or void them before freeing it.');
+    return tx.table.update({ where: { id }, data: { status } });
+  });
 }
 
 export async function deleteTable(id: string) {

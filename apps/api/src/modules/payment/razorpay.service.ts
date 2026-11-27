@@ -23,12 +23,12 @@ export interface GenerateQRInput {
 }
 
 function getGatewayConfig() {
-  const keyId = process.env.RAZORPAY_KEY_ID || 'rzp_test_5173testkey';
-  const keySecret = process.env.RAZORPAY_KEY_SECRET || 'rzp_test_secret_demo123';
+  const keyId = process.env.RAZORPAY_KEY_ID || '';
+  const keySecret = process.env.RAZORPAY_KEY_SECRET || '';
   const currency = process.env.RAZORPAY_CURRENCY || 'INR';
   const upiId = process.env.RESTAURANT_UPI_ID || 'quickserve.pos@okaxis';
   const restaurantName = process.env.RESTAURANT_NAME || 'QuickServe Dining';
-  const hasLiveKeys = !keyId.includes('placeholder') && !keyId.includes('5173testkey');
+  const hasLiveKeys = Boolean(keyId && keySecret && !keyId.includes('placeholder') && !keyId.includes('testkey'));
 
   return { keyId, keySecret, currency, upiId, restaurantName, hasLiveKeys };
 }
@@ -56,7 +56,7 @@ export async function generateDynamicQR(input: GenerateQRInput) {
   if (order.payment) throw conflict('Order already settled');
 
   const { keyId, keySecret, upiId, restaurantName, hasLiveKeys } = getGatewayConfig();
-  const amount = Number(input.amount || order.totalAmount);
+  const amount = Number(order.totalAmount);
   const formattedAmount = amount.toFixed(2);
 
   // Standard NPCI UPI URI Scheme (Scannable by ANY phone UPI app: GPay, PhonePe, Paytm, CRED, BHIM)
@@ -207,7 +207,7 @@ export async function createRazorpayOrder(input: CreateRazorpayOrderInput) {
   }
 
   const { keyId, keySecret, currency, hasLiveKeys } = getGatewayConfig();
-  const amountInPaise = Math.round(Number(input.amount || order.totalAmount) * 100);
+  const amountInPaise = Math.round(Number(order.totalAmount) * 100);
 
   if (!hasLiveKeys) {
     // Generate real valid-structured order reference
@@ -260,9 +260,13 @@ export async function verifyAndCompleteRazorpayPayment(input: VerifyRazorpayPaym
   }
 
   const { keySecret, hasLiveKeys } = getGatewayConfig();
+  if (process.env.NODE_ENV === 'production' && !hasLiveKeys) {
+    throw badRequest('Razorpay is not configured');
+  }
 
   // If live keys are present, verify HMAC signature
-  if (hasLiveKeys && input.razorpaySignature && !input.razorpayOrderId.startsWith('order_')) {
+  if (hasLiveKeys) {
+    if (!input.razorpaySignature) throw badRequest('Missing Razorpay payment signature');
     const generatedSignature = crypto
       .createHmac('sha256', keySecret)
       .update(`${input.razorpayOrderId}|${input.razorpayPaymentId}`)
@@ -271,6 +275,8 @@ export async function verifyAndCompleteRazorpayPayment(input: VerifyRazorpayPaym
     if (generatedSignature !== input.razorpaySignature) {
       throw badRequest('Invalid Razorpay payment signature');
     }
+  } else if (process.env.NODE_ENV === 'production') {
+    throw badRequest('Razorpay is not configured');
   }
 
   return completePaymentRecord(

@@ -39,7 +39,9 @@ fn read_key(app: &AppHandle) -> Option<String> {
 
 fn read_check_record(app: &AppHandle) -> Option<DailyCheckRecord> {
     let raw = std::fs::read_to_string(check_record_path(app)).ok()?;
-    serde_json::from_str(&raw).ok()
+    Some(serde_json::from_str(&raw).unwrap_or(DailyCheckRecord {
+        last_checked_date: String::new(), sig: String::new(),
+    }))
 }
 
 fn write_check_record(app: &AppHandle, record: &DailyCheckRecord) {

@@ -5,7 +5,7 @@ import api from '../lib/api';
 import type { Order, Payment } from '../lib/types';
 
 // Coerce Prisma Decimal strings to JS numbers
-function normalizePayment(p: Payment): Payment {
+export function normalizePayment(p: Payment): Payment {
   return {
     ...p,
     amount: Number(p.amount),

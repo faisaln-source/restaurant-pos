@@ -14,7 +14,7 @@ router.get('/', ctrl.listStations);
 router.get('/:id', ctrl.getStation);
 
 // Get orders for a specific station (for per-kitchen KDS view)
-router.get('/:id/orders', ctrl.getStationOrders);
+router.get('/:id/orders', authorize('ADMIN', 'MANAGER', 'KITCHEN'), ctrl.getStationOrders);
 
 // Mutating routes — ADMIN and MANAGER only
 router.post('/', authorize('ADMIN', 'MANAGER'), ctrl.createStation);

@@ -2,6 +2,14 @@
  * Capacitor bridge — provides type-safe wrappers for mobile native features.
  * Falls back gracefully when running in a browser/desktop context.
  */
+import { Capacitor } from '@capacitor/core';
+import { App as NativeApp } from '@capacitor/app';
+
+export const androidLifecycle = {
+  isAvailable: () => Capacitor.getPlatform() === 'android',
+  onBack: (handler: () => void) => NativeApp.addListener('backButton', handler),
+  exit: () => NativeApp.exitApp(),
+};
 
 // Check if running inside a Capacitor native app (Android/iOS)
 export const isCapacitor = (): boolean => {

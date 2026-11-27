@@ -73,8 +73,8 @@ export async function deleteCategory(id: string): Promise<void> {
 
 // ── Menu Items ─────────────────────────────────────────────────────────────
 
-export async function fetchMenuItems(): Promise<MenuItem[]> {
-  const items = await api.get<MenuItem[]>('/api/menu/items');
+export async function fetchMenuItems(current = false): Promise<MenuItem[]> {
+  const items = await api.get<MenuItem[]>(current ? '/api/menu/items?current=true' : '/api/menu/items');
   return items.map(normalizeMenuItem);
 }
 
@@ -265,6 +265,7 @@ export async function seedMenuData(): Promise<void> {
       categoryId: catIds[category],
       categoryName: category,
       isAvailable: true,
+      madeToOrder: true,
       description: '',
     });
   }

@@ -127,7 +127,7 @@ export default function DailyPriceBoardModal({
     setSaving(true);
     try {
       await updateDailyPriceBoard(updates);
-      toast.success(`✅ Saved today's rates for ${updates.length} items! Broadcasted to all POS screens.`);
+      toast.success(`Today's prices saved for ${updates.length} dishes`);
       if (onPricesUpdated) onPricesUpdated();
       onClose();
     } catch {
@@ -194,7 +194,7 @@ export default function DailyPriceBoardModal({
               </div>
             </div>
             {boardDate && (
-              <Badge variant="secondary" className="font-mono text-xs px-2.5 py-1 hidden sm:inline-flex">
+              <Badge variant="secondary" className="tabular-nums text-xs px-2.5 py-1 hidden sm:inline-flex">
                 {boardDate}
               </Badge>
             )}
@@ -213,7 +213,7 @@ export default function DailyPriceBoardModal({
               <TrendingUp size={13} />
               Set Today's Prices
               {items.length > 0 && (
-                <span className="ml-1 bg-primary/15 text-primary rounded-full px-1.5 py-0 text-[10px] font-bold">
+                <span className="ml-1 bg-primary/15 text-primary rounded-full px-1.5 py-0 text-xs font-bold">
                   {items.length}
                 </span>
               )}
@@ -229,7 +229,7 @@ export default function DailyPriceBoardModal({
               <Settings2 size={13} />
               Manage Variable Items
               {variableCount > 0 && (
-                <span className="ml-1 bg-muted text-muted-foreground rounded-full px-1.5 py-0 text-[10px] font-bold">
+                <span className="ml-1 bg-muted text-muted-foreground rounded-full px-1.5 py-0 text-xs font-bold">
                   {variableCount}
                 </span>
               )}
@@ -298,26 +298,26 @@ export default function DailyPriceBoardModal({
                     return (
                       <div
                         key={item.id}
-                        className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-border/70 bg-card hover:border-primary/40 transition-all shadow-2xs"
+                        className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-border/70 bg-card hover:border-primary/40 transition-colors shadow-2xs"
                       >
                         <div className="flex items-center gap-3 min-w-0 flex-1">
                           <div className="h-11 w-11 rounded-lg overflow-hidden bg-muted flex items-center justify-center text-xl shrink-0 border border-border/50">
                             {item.imageUrl ? (
                               <img src={item.imageUrl} alt={item.name} className="h-full w-full object-cover" />
                             ) : (
-                              <span>{item.isVeg ? '🥗' : '🍗'}</span>
+                              <span className={`inline-block h-2.5 w-2.5 rounded-full ${item.isVeg ? 'bg-emerald-600' : 'bg-red-600'}`} title={item.isVeg ? 'Veg' : 'Non-veg'} />
                             )}
                           </div>
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
                               <h4 className="font-bold text-sm text-foreground truncate">{item.name}</h4>
                               {item.categoryName && (
-                                <Badge variant="outline" className="text-[10px] px-1.5 py-0 h-4 hidden sm:inline-flex">
+                                <Badge variant="outline" className="text-xs px-1.5 py-0 h-4 hidden sm:inline-flex">
                                   {item.categoryName}
                                 </Badge>
                               )}
                             </div>
-                            <div className="flex items-center gap-2 text-[11px] text-muted-foreground mt-0.5">
+                            <div className="flex items-center gap-2 text-[13px] text-muted-foreground mt-0.5">
                               <span>Base: ₹{item.price.toFixed(2)}</span>
                               <span>•</span>
                               <span className="text-primary/90 font-medium capitalize">
@@ -336,7 +336,7 @@ export default function DailyPriceBoardModal({
                               min="0"
                               value={currentVal}
                               onChange={(e) => handlePriceChange(item.id, e.target.value)}
-                              className={`w-28 pl-6 h-9 font-mono font-bold text-sm text-right ${
+                              className={`w-28 pl-6 h-9 tabular-nums font-bold text-sm text-right ${
                                 isDifferentFromDefault
                                   ? 'border-amber-500/80 bg-amber-500/5 text-amber-300'
                                   : 'bg-card'
@@ -362,7 +362,7 @@ export default function DailyPriceBoardModal({
             </div>
 
             <DialogFooter className="p-4 border-t border-border bg-muted/20 flex sm:justify-between items-center gap-2">
-              <p className="text-[11px] text-muted-foreground hidden sm:block">
+              <p className="text-[13px] text-muted-foreground hidden sm:block">
                 {items.length} variable dish{items.length === 1 ? '' : 'es'} configured
               </p>
               <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
@@ -425,7 +425,7 @@ export default function DailyPriceBoardModal({
                 <>
                   {manageFiltered.some((i) => i.isVariablePrice) && (
                     <div className="mb-4">
-                      <p className="text-[10px] font-semibold text-primary uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                      <p className="text-xs font-semibold text-primary mb-2 flex items-center gap-1.5">
                         <Sparkles size={10} />
                         Variable Pricing Enabled
                       </p>
@@ -444,7 +444,7 @@ export default function DailyPriceBoardModal({
                   )}
                   {manageFiltered.some((i) => !i.isVariablePrice) && (
                     <div>
-                      <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-2">
+                      <p className="text-xs font-semibold text-muted-foreground mb-2">
                         Fixed Price Items
                       </p>
                       {manageFiltered
@@ -465,7 +465,7 @@ export default function DailyPriceBoardModal({
             </div>
 
             <DialogFooter className="p-4 border-t border-border bg-muted/20 flex sm:justify-between items-center gap-2">
-              <p className="text-[11px] text-muted-foreground hidden sm:block">
+              <p className="text-[13px] text-muted-foreground hidden sm:block">
                 {variableCount} of {allItems.length} items have variable pricing
               </p>
               <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
@@ -500,7 +500,7 @@ function ManageItemRow({
 }) {
   return (
     <div
-      className={`flex items-center justify-between gap-3 p-3 rounded-xl border transition-all mb-2 ${
+      className={`flex items-center justify-between gap-3 p-3 rounded-xl border transition-colors mb-2 ${
         isVariable
           ? 'border-primary/30 bg-primary/5'
           : 'border-border/60 bg-card hover:border-border'
@@ -511,19 +511,19 @@ function ManageItemRow({
           {item.imageUrl ? (
             <img src={item.imageUrl} alt={item.name} className="h-full w-full object-cover" />
           ) : (
-            <span>{item.isVeg ? '🥗' : '🍗'}</span>
+            <span className={`inline-block h-2.5 w-2.5 rounded-full ${item.isVeg ? 'bg-emerald-600' : 'bg-red-600'}`} title={item.isVeg ? 'Veg' : 'Non-veg'} />
           )}
         </div>
         <div className="min-w-0">
           <div className="flex items-center gap-1.5 flex-wrap">
             <span className="font-semibold text-sm text-foreground truncate">{item.name}</span>
             {item.categoryName && (
-              <Badge variant="outline" className="text-[10px] px-1.5 py-0 h-4 hidden sm:inline-flex">
+              <Badge variant="outline" className="text-xs px-1.5 py-0 h-4 hidden sm:inline-flex">
                 {item.categoryName}
               </Badge>
             )}
           </div>
-          <p className="text-[11px] text-muted-foreground">Base price: ₹{Number(item.price).toFixed(2)}</p>
+          <p className="text-[13px] text-muted-foreground">Base price: ₹{Number(item.price).toFixed(2)}</p>
         </div>
       </div>
 

@@ -13,14 +13,15 @@ use sha2::Sha256;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use chrono::{NaiveDate, Local};
+use ed25519_dalek::{Signature, VerifyingKey};
 
 type HmacSha256 = Hmac<Sha256>;
 
-const KEY_PREFIX: &str = "RPOS";
+const KEY_PREFIX: &str = "RPOS2";
 const SEPARATOR: char = '.';
 
 // Baked in at compile time — must match the secret used by the CLI generator.
-const LICENSE_SECRET: &str = env!("LICENSE_SECRET");
+const LICENSE_PUBLIC_KEY: &str = env!("LICENSE_PUBLIC_KEY");
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -70,10 +71,10 @@ fn hmac_sign(data: &str, secret: &str) -> String {
 }
 
 fn hmac_verify(data: &str, secret: &str, expected_hex: &str) -> bool {
-    let computed = hmac_sign(data, secret);
-    // Constant-time comparison
-    if computed.len() != expected_hex.len() { return false; }
-    computed.bytes().zip(expected_hex.bytes()).all(|(a, b)| a == b)
+    let signature = match hex::decode(expected_hex) { Ok(s) => s, Err(_) => return false };
+    let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).expect("HMAC key error");
+    mac.update(data.as_bytes());
+    mac.verify_slice(&signature).is_ok()
 }
 
 // ─── Daily check record helpers ─────────────────────────────────────────────
@@ -88,7 +89,7 @@ pub fn build_check_record(license_id: &str, date: &str) -> DailyCheckRecord {
     let input = check_record_input(license_id, date);
     DailyCheckRecord {
         last_checked_date: date.to_string(),
-        sig: hmac_sign(&input, LICENSE_SECRET),
+        sig: hmac_sign(&input, LICENSE_PUBLIC_KEY),
     }
 }
 
@@ -96,7 +97,7 @@ pub fn build_check_record(license_id: &str, date: &str) -> DailyCheckRecord {
 /// Returns false if the sig doesn't match (record was tampered with).
 pub fn verify_check_record(record: &DailyCheckRecord, license_id: &str) -> bool {
     let input = check_record_input(license_id, &record.last_checked_date);
-    hmac_verify(&input, LICENSE_SECRET, &record.sig)
+    hmac_verify(&input, LICENSE_PUBLIC_KEY, &record.sig)
 }
 
 // ─── Core license verifier ──────────────────────────────────────────────────
@@ -116,8 +117,13 @@ pub fn verify_license(key: &str) -> VerifyResult {
     let provided_sig    = parts[2];
 
     // Verify HMAC signature on the key itself
-    let expected_sig = hmac_sign(encoded_payload, LICENSE_SECRET);
-    if expected_sig != provided_sig {
+    let valid_signature = (|| {
+        let bytes: [u8; 32] = hex::decode(LICENSE_PUBLIC_KEY).ok()?.try_into().ok()?;
+        let key = VerifyingKey::from_bytes(&bytes).ok()?;
+        let sig = Signature::from_slice(&hex::decode(provided_sig).ok()?).ok()?;
+        key.verify_strict(encoded_payload.as_bytes(), &sig).ok()
+    })().is_some();
+    if !valid_signature {
         return VerifyResult {
             valid: false, payload: None, clock_tampered: false,
             reason: Some("Invalid license key — signature mismatch".to_string()),
@@ -164,6 +170,14 @@ pub fn verify_license(key: &str) -> VerifyResult {
     };
 
     let today = Local::now().naive_local().date();
+    let issued = NaiveDate::parse_from_str(&payload.issued_at, "%Y-%m-%d");
+    if issued.is_err() || issued.unwrap() > today || payload.max_devices == 0 {
+        return VerifyResult {
+            valid: false, payload: Some(payload), clock_tampered: false,
+            reason: Some("Invalid license issue date, system clock, or device count".to_string()),
+            days_remaining: None,
+        };
+    }
     let diff  = exp_date.signed_duration_since(today).num_days();
 
     if diff < 0 {
@@ -232,6 +246,10 @@ pub fn daily_license_check(
                 );
                 return (result, None);
             }
+        } else {
+            result.valid = false;
+            result.reason = Some("Invalid license check date".to_string());
+            return (result, None);
         }
     }
 

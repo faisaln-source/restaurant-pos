@@ -3,6 +3,7 @@ import {
   Plus, Pencil, Trash2, Search, Upload, ToggleLeft, ToggleRight,
   Database, Clock, MoreVertical,
   Calendar, TrendingUp, Eye, ChefHat,
+  UtensilsCrossed,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import {
@@ -16,6 +17,8 @@ import { fetchKitchenStations } from '../services/kitchen-station.service';
 import { useSocketEvent } from '../lib/socket';
 import type { MenuCategory, MenuItem, KitchenStation } from '../lib/types';
 import { useAuthStore } from '../store/authStore';
+import MenuImage from '../components/MenuImage';
+import { Link } from 'react-router-dom';
 import DailyPriceBoardModal from '../components/DailyPriceBoardModal';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -98,7 +101,7 @@ function CategoryDialog({
         <DialogHeader>
           <DialogTitle>{category ? 'Edit Category' : 'New Category'}</DialogTitle>
           <DialogDescription>
-            Categories organize items on your POS screen.
+            Groups keep similar dishes together on the order screen.
           </DialogDescription>
         </DialogHeader>
 
@@ -121,7 +124,7 @@ function CategoryDialog({
                 <button
                   key={e}
                   type="button"
-                  className={`h-9 w-9 rounded-lg text-lg flex items-center justify-center border transition-all ${
+                  className={`h-9 w-9 rounded-lg text-lg flex items-center justify-center border transition-colors ${
                     icon === e
                       ? 'border-primary bg-primary/15 scale-110 shadow-xs'
                       : 'border-border bg-card hover:bg-muted'
@@ -175,9 +178,11 @@ function ItemDialog({
     categoryId: '',
     preparationTime: '10',
     isVeg: true,
+    madeToOrder: false,
     displayOrder: '1',
   });
   const [kitchenStationId, setKitchenStationId] = useState<string>('');
+  const mainKitchenId = kitchenStations.find(station => station.isActive && station.name.trim().toLowerCase() === 'main kitchen')?.id ?? '';
   const [isVariablePrice, setIsVariablePrice] = useState(false);
   const [dailyPrice, setDailyPrice] = useState('');
   const [dayPrices, setDayPrices] = useState<Record<string, string>>({
@@ -199,9 +204,10 @@ function ItemDialog({
         categoryId: item?.categoryId ?? (activeCategoryId !== 'all' ? activeCategoryId : categories[0]?.id ?? ''),
         preparationTime: item?.preparationTime?.toString() ?? '10',
         isVeg: item?.isVeg ?? true,
+        madeToOrder: item?.madeToOrder ?? false,
         displayOrder: item?.displayOrder?.toString() ?? '1',
       });
-      setKitchenStationId(item?.kitchenStationId ?? '');
+      setKitchenStationId(item?.kitchenStationId ?? mainKitchenId);
       setIsVariablePrice(Boolean(item?.isVariablePrice));
       setDailyPrice(item?.dailyPrice != null ? String(item.dailyPrice) : '');
 
@@ -220,6 +226,10 @@ function ItemDialog({
       setUploadProgress(null);
     }
   }, [open, item, categories, activeCategoryId]);
+
+  useEffect(() => {
+    if (open && !kitchenStationId && mainKitchenId) setKitchenStationId(mainKitchenId);
+  }, [open, kitchenStationId, mainKitchenId]);
 
   const set = (k: string, v: string | boolean) => setForm(f => ({ ...f, [k]: v }));
 
@@ -298,6 +308,7 @@ function ItemDialog({
         categoryName: cat?.name ?? '',
         preparationTime: parseInt(form.preparationTime) || 10,
         isVeg: form.isVeg,
+        madeToOrder: form.madeToOrder,
         isAvailable: item?.isAvailable ?? true,
         displayOrder: parseInt(form.displayOrder) || 1,
         imageUrl,
@@ -344,7 +355,7 @@ function ItemDialog({
             >
               {imagePreview ? (
                 <div className="relative h-full w-full">
-                  <img src={imagePreview} alt="preview" className="h-full w-full object-cover" />
+                  <MenuImage src={imagePreview} alt="preview" className="h-full w-full object-cover" fallback={<div className="h-full w-full flex items-center justify-center bg-muted text-sm">Photo unavailable</div>} />
                   <button
                     type="button"
                     onClick={clearImage}
@@ -353,7 +364,7 @@ function ItemDialog({
                   >
                     <Trash2 size={14} />
                   </button>
-                  <div className="absolute bottom-2 left-2 bg-background/80 px-2 py-0.5 rounded text-[10px] font-semibold">
+                  <div className="absolute bottom-2 left-2 bg-background/80 px-2 py-0.5 rounded text-xs font-semibold">
                     Click to change photo
                   </div>
                 </div>
@@ -361,7 +372,7 @@ function ItemDialog({
                 <div className="flex flex-col items-center gap-1.5 text-muted-foreground group-hover:text-foreground">
                   <Upload size={22} />
                   <span className="text-xs font-semibold">Click to upload dish photo</span>
-                  <span className="text-[10px] text-muted-foreground">Real-time sync to Cloud / POS</span>
+                  <span className="text-xs text-muted-foreground">Real-time sync to Cloud / POS</span>
                 </div>
               )}
               <input ref={fileRef} type="file" accept="image/*" hidden onChange={handleImage} />
@@ -369,7 +380,7 @@ function ItemDialog({
 
             {uploadProgress !== null && (
               <div className="space-y-1">
-                <div className="flex justify-between text-[11px] font-bold text-primary">
+                <div className="flex justify-between text-[13px] font-bold text-primary">
                   <span>
                     {uploadProgress >= 40 && uploadProgress < 100
                       ? 'Saving to server...'
@@ -381,7 +392,7 @@ function ItemDialog({
                 </div>
                 <div className="h-1.5 w-full bg-muted rounded-full overflow-hidden">
                   <div
-                    className="h-full bg-primary transition-all duration-300"
+                    className="h-full bg-primary transition-colors duration-300"
                     style={{ width: `${uploadProgress}%` }}
                   />
                 </div>
@@ -441,7 +452,7 @@ function ItemDialog({
                   required
                 >
                   <option value="" disabled>Select a category</option>
-                  {categories.map(c => <option key={c.id} value={c.id}>{c.icon} {c.name}</option>)}
+                  {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
               )}
             </div>
@@ -453,14 +464,15 @@ function ItemDialog({
               <select
                 className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 value={kitchenStationId}
+                aria-label="Kitchen station"
                 onChange={e => setKitchenStationId(e.target.value)}
               >
-                <option value="">— No station (unrouted) —</option>
+                {!mainKitchenId && <option value="">Main Kitchen (default)</option>}
                 {kitchenStations.filter(s => s.isActive).map(s => (
-                  <option key={s.id} value={s.id}>{s.name}</option>
+                  <option key={s.id} value={s.id}>{s.name}{s.id === mainKitchenId ? ' (default)' : ''}</option>
                 ))}
               </select>
-              <p className="text-[10px] text-muted-foreground">Orders with this item will be sent to the selected kitchen station</p>
+              <p className="text-xs text-muted-foreground">Main Kitchen is selected by default. Choose another station to route this item there.</p>
             </div>
 
             <div className="space-y-1.5">
@@ -496,7 +508,7 @@ function ItemDialog({
                   onClick={() => set('isVeg', true)}
                   className={`h-full text-xs font-semibold ${form.isVeg ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : ''}`}
                 >
-                  🟢 Veg
+                  Veg
                 </Button>
                 <Button
                   type="button"
@@ -505,8 +517,24 @@ function ItemDialog({
                   onClick={() => set('isVeg', false)}
                   className={`h-full text-xs font-semibold ${!form.isVeg ? 'bg-red-600 hover:bg-red-700 text-white' : ''}`}
                 >
-                  🔴 Non-Veg
+                  Non-veg
                 </Button>
+              </div>
+            </div>
+
+            <div className="col-span-2 space-y-1.5">
+              <label className="text-sm font-medium text-foreground">How is it made?</label>
+              <div className="grid grid-cols-2 gap-2" role="group" aria-label="How is it made">
+                <button type="button" aria-pressed={!form.madeToOrder} onClick={() => set('madeToOrder', false)}
+                  className={`rounded-xl border p-3 text-left transition-colors ${!form.madeToOrder ? 'border-primary bg-primary/10' : 'border-border hover:bg-muted'}`}>
+                  <span className="block text-sm font-semibold">Cooked in batches</span>
+                  <span className="block text-xs text-muted-foreground">Shows on Orders only after you record cooking in Stock</span>
+                </button>
+                <button type="button" aria-pressed={form.madeToOrder} onClick={() => set('madeToOrder', true)}
+                  className={`rounded-xl border p-3 text-left transition-colors ${form.madeToOrder ? 'border-primary bg-primary/10' : 'border-border hover:bg-muted'}`}>
+                  <span className="block text-sm font-semibold">Made fresh for each order</span>
+                  <span className="block text-xs text-muted-foreground">Always on Orders, like tea or juice</span>
+                </button>
               </div>
             </div>
 
@@ -516,9 +544,9 @@ function ItemDialog({
                 <div>
                   <div className="text-xs font-bold text-foreground flex items-center gap-1.5">
                     <TrendingUp size={14} className="text-primary" />
-                    Variable Price on Different Days
+                    Price changes on different days
                   </div>
-                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                  <p className="text-[13px] text-muted-foreground mt-0.5">
                     Enable day-specific rates (e.g. weekend surges or daily market catch)
                   </p>
                 </div>
@@ -538,13 +566,13 @@ function ItemDialog({
               {isVariablePrice && (
                 <div className="space-y-3 pt-2 border-t border-border/50">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+                    <span className="text-[13px] font-bold text-muted-foreground">
                       Day-of-Week Schedule (₹)
                     </span>
                     <button
                       type="button"
                       onClick={copyBasePriceToAllDays}
-                      className="text-[11px] text-primary hover:underline cursor-pointer font-medium"
+                      className="text-[13px] text-primary hover:underline cursor-pointer font-medium"
                     >
                       Copy Base Price ({form.price ? `₹${form.price}` : '₹0'}) to All Days
                     </button>
@@ -553,7 +581,7 @@ function ItemDialog({
                   <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5">
                     {DAYS_LIST.map(({ key, label }) => (
                       <div key={key} className="space-y-1 text-center">
-                        <label className="text-[10px] font-bold text-muted-foreground uppercase">
+                        <label className="text-xs font-bold text-muted-foreground uppercase">
                           {label}
                         </label>
                         <Input
@@ -563,7 +591,7 @@ function ItemDialog({
                           value={dayPrices[key] || ''}
                           onChange={(e) => setDayPrices((prev) => ({ ...prev, [key]: e.target.value }))}
                           placeholder={form.price || '0'}
-                          className="h-8 text-xs font-mono text-center px-1"
+                          className="h-8 text-xs tabular-nums text-center px-1"
                         />
                       </div>
                     ))}
@@ -571,7 +599,7 @@ function ItemDialog({
 
                   {/* Quick Daily Override for Today */}
                   <div className="pt-2 border-t border-border/40 flex items-center justify-between gap-3">
-                    <div className="text-[11px]">
+                    <div className="text-[13px]">
                       <span className="font-bold text-foreground">Today's Override Rate:</span>
                       <span className="text-muted-foreground ml-1.5">
                         (Leave empty to use day schedule)
@@ -588,7 +616,7 @@ function ItemDialog({
                         value={dailyPrice}
                         onChange={(e) => setDailyPrice(e.target.value)}
                         placeholder="Optional"
-                        className="h-8 pl-6 text-xs font-mono text-right"
+                        className="h-8 pl-6 text-xs tabular-nums text-right"
                       />
                     </div>
                   </div>
@@ -716,6 +744,10 @@ export default function MenuPage() {
 
   return (
     <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button variant="outline" asChild><Link to="/today-menu">Current menu</Link></Button>
+        {isAdmin && <Button variant="outline" asChild><Link to="/inventory">Stock</Link></Button>}
+      </div>
       {/* Read-only notice for non-admin roles */}
       {!isAdmin && (
         <div className="flex items-center gap-2.5 px-4 py-2.5 rounded-xl border border-amber-500/30 bg-amber-500/8 text-amber-400 text-xs font-semibold">
@@ -725,9 +757,9 @@ export default function MenuPage() {
       )}
     <div className="flex flex-col lg:flex-row gap-5">
       {/* Categories Left Sidebar Card */}
-      <Card className="w-full lg:w-[270px] flex-shrink-0 flex flex-col border-border/80 bg-card/70 shadow-sm rounded-2xl" style={{ alignSelf: 'flex-start', position: 'sticky', top: 0, maxHeight: 'calc(100vh - 120px)', overflow: 'hidden' }}>
+      <Card className="w-full lg:w-[270px] flex-shrink-0 flex flex-col self-start overflow-hidden border-border/80 bg-card shadow-sm rounded-2xl lg:sticky lg:top-0 lg:max-h-[calc(100vh-120px)]">
         <div className="p-4 border-b border-border/80 flex items-center justify-between">
-          <h3 className="font-extrabold text-sm text-foreground uppercase tracking-wider">Categories</h3>
+          <h3 className="font-semibold text-base text-foreground">Dish groups</h3>
           {isAdmin && (
             <Button
               size="icon"
@@ -742,7 +774,7 @@ export default function MenuPage() {
         </div>
 
         <div className="flex-1 overflow-y-auto p-2.5 space-y-1.5">
-          <div className={`group flex items-center justify-between px-3.5 py-3 rounded-xl text-sm font-bold transition-all ${
+          <div className={`group flex items-center justify-between px-3.5 py-3 rounded-xl text-sm font-bold transition-colors ${
             activeCatId === 'all'
               ? 'bg-primary/15 text-primary shadow-xs'
               : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
@@ -751,17 +783,17 @@ export default function MenuPage() {
               onClick={() => setActiveCatId('all')}
               className="flex items-center gap-2.5 flex-1 text-left"
             >
-              <span>🍽️ All Items</span>
+              <span>All dishes</span>
             </button>
             <div className="flex items-center gap-1.5 shrink-0">
-              <Badge variant="secondary" className="text-xs py-0.5 px-2 h-5 font-mono font-bold">
+              <Badge variant="secondary" className="text-xs py-0.5 px-2 h-5 tabular-nums font-bold">
                 {items.length}
               </Badge>
               {isAdmin && (
                 <button
                   title="Add new item"
                   onClick={(e) => { e.stopPropagation(); setActiveCatId('all'); setSelectedItem(null); setItemDialogOpen(true); }}
-                  className="opacity-0 group-hover:opacity-100 p-1.5 rounded-lg hover:bg-primary/15 hover:text-primary transition-all"
+                  className="opacity-0 group-hover:opacity-100 p-1.5 rounded-lg hover:bg-primary/15 hover:text-primary transition-colors"
                 >
                   <Plus size={14} />
                 </button>
@@ -775,7 +807,7 @@ export default function MenuPage() {
             return (
               <div
                 key={cat.id}
-                className={`group flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-all ${
+                className={`group flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors ${
                   active
                     ? 'bg-primary/15 text-primary font-bold shadow-xs'
                     : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
@@ -785,12 +817,11 @@ export default function MenuPage() {
                   onClick={() => setActiveCatId(cat.id)}
                   className="flex items-center gap-2.5 flex-1 text-left truncate mr-2"
                 >
-                  <span className="text-base">{cat.icon}</span>
                   <span className="truncate">{cat.name}</span>
                 </button>
 
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="text-xs opacity-75 font-mono font-bold">{itemCount}</span>
+                  <span className="text-xs opacity-75 tabular-nums font-bold">{itemCount}</span>
                   {isAdmin && (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
@@ -839,11 +870,11 @@ export default function MenuPage() {
       {/* Main Dishes Grid */}
       <div className="flex-1 flex flex-col gap-4 min-w-0">
         {/* Top Search & Actions Bar */}
-        <div className="flex items-center justify-between gap-3 flex-shrink-0">
-          <div className="relative flex-1 max-w-md">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 flex-shrink-0">
+          <div className="relative w-full sm:flex-1 sm:max-w-md min-w-0">
             <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
             <Input
-              placeholder="Search dishes..."
+              placeholder="Search dishes"
               value={search}
               onChange={e => setSearch(e.target.value)}
               className="pl-10 h-11 bg-card/60 text-sm rounded-xl border-border/80"
@@ -851,19 +882,18 @@ export default function MenuPage() {
           </div>
 
           {isAdmin && (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center justify-end gap-2 shrink-0">
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => setDailyBoardOpen(true)}
-                className="h-11 px-3.5 gap-2 font-bold text-xs sm:text-sm border-primary/30 text-primary hover:bg-primary/10 rounded-xl cursor-pointer"
-                title="Quickly set or adjust today's prices for variable dishes"
+                className="h-11 px-4 gap-2 font-semibold text-sm rounded-xl cursor-pointer"
+                title="Change today's prices for dishes whose price changes daily"
               >
                 <Calendar size={16} />
-                <span className="hidden sm:inline">Daily Price Board</span>
-                <span className="sm:hidden">Daily Rates</span>
+                <span>Today's prices</span>
                 {variableItemsCount > 0 && (
-                  <Badge className="bg-primary text-primary-foreground h-5 px-1.5 text-[10px] font-bold">
+                  <Badge className="bg-primary text-primary-foreground h-5 px-1.5 text-xs font-bold">
                     {variableItemsCount}
                   </Badge>
                 )}
@@ -872,9 +902,9 @@ export default function MenuPage() {
               <Button
                 size="sm"
                 onClick={() => { setSelectedItem(null); setItemDialogOpen(true); }}
-                className="h-11 px-5 gap-2 font-bold text-sm bg-primary hover:bg-primary/90 text-primary-foreground rounded-xl shadow-md shadow-orange-500/20 cursor-pointer"
+                className="h-11 px-5 gap-2 font-semibold text-base bg-primary hover:bg-primary/90 text-primary-foreground rounded-xl cursor-pointer"
               >
-                <Plus size={16} /> Add Item
+                <Plus size={18} /> Add dish
               </Button>
             </div>
           )}
@@ -883,7 +913,7 @@ export default function MenuPage() {
         {/* Food Items Grid */}
         {filteredItems.length === 0 ? (
           <Card className="flex-1 flex flex-col items-center justify-center border-dashed p-12 text-center text-muted-foreground rounded-2xl">
-            <span className="text-5xl mb-3">🍽️</span>
+            <UtensilsCrossed size={40} className="mb-3 text-muted-foreground/60" />
             <p className="text-base font-bold text-foreground">
               {search ? 'No items match your search' : 'No items in this category yet'}
             </p>
@@ -907,37 +937,37 @@ export default function MenuPage() {
             {filteredItems.map(item => (
               <Card
                 key={item.id}
-                className={`overflow-hidden border-border/80 bg-card/80 hover:border-primary/50 transition-all hover:-translate-y-1 hover:shadow-lg flex flex-col group rounded-2xl ${
+                className={`overflow-hidden border-border/80 bg-card/80 hover:border-primary/50 transition-colors  hover:shadow-lg flex flex-col group rounded-2xl ${
                   !item.isAvailable ? 'opacity-60' : ''
                 }`}
               >
                 {/* Image & Veg badge */}
                 <div className="relative h-36 sm:h-40 bg-muted/40 overflow-hidden flex items-center justify-center flex-shrink-0">
                   {item.imageUrl ? (
-                    <img src={item.imageUrl} alt={item.name} className="h-full w-full object-cover transition-transform group-hover:scale-105 duration-200" />
+                    <MenuImage src={item.imageUrl} alt={item.name} className="h-full w-full object-cover" fallback={<div className="h-full w-full flex items-center justify-center bg-muted text-5xl font-semibold text-muted-foreground/50">{item.name.trim().charAt(0).toUpperCase()}</div>} />
                   ) : (
-                    <span className="text-5xl opacity-40">🍽️</span>
+                    <div className="h-full w-full flex items-center justify-center bg-muted text-5xl font-semibold text-muted-foreground/50">{item.name.trim().charAt(0).toUpperCase()}</div>
                   )}
                   <Badge
                     variant="outline"
-                    className={`absolute top-2.5 left-2.5 text-[10px] font-extrabold py-0.5 px-2 border-none shadow-sm rounded-md ${
+                    className={`absolute top-2.5 left-2.5 text-sm font-medium py-0.5 px-2 border-none rounded-md ${
                       item.isVeg ? 'bg-emerald-500/95 text-white' : 'bg-red-500/95 text-white'
                     }`}
                   >
-                    {item.isVeg ? 'VEG' : 'NON-VEG'}
+                    {item.isVeg ? 'Veg' : 'Non-veg'}
                   </Badge>
 
                   {item.isVariablePrice && (
                     <Badge
-                      className="absolute top-2.5 right-2.5 text-[9px] font-extrabold py-0.5 px-2 bg-amber-500/90 text-black border-none shadow-sm rounded-md"
+                      className="absolute top-2.5 right-2.5 text-sm font-medium py-0.5 px-2 bg-amber-100 text-amber-900 border-none rounded-md"
                     >
-                      VARIABLE RATE
+                      Price changes daily
                     </Badge>
                   )}
 
                   {!item.isAvailable && (
-                    <div className="absolute inset-0 bg-background/85 backdrop-blur-2xs flex items-center justify-center text-xs font-black text-destructive uppercase tracking-widest">
-                      Unavailable
+                    <div className="absolute inset-0 bg-background/85 flex items-center justify-center text-base font-semibold text-destructive">
+                      Not selling now
                     </div>
                   )}
                 </div>
@@ -945,38 +975,41 @@ export default function MenuPage() {
                 {/* Content */}
                 <CardContent className="p-4 flex flex-col justify-between gap-3">
                   <div>
-                    <span className="text-[11px] font-bold text-primary uppercase tracking-wider block">
+                    <span className="text-sm text-muted-foreground block">
                       {item.categoryName}
                     </span>
                     {item.kitchenStationId && (() => {
                       const station = kitchenStations.find(s => s.id === item.kitchenStationId);
                       return station ? (
                         <span
-                          className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-md mt-0.5"
+                          className="inline-flex items-center gap-1 text-xs font-medium px-1.5 py-0.5 rounded-md mt-1"
                           style={{ backgroundColor: station.color + '25', color: station.color }}
                         >
-                          <ChefHat size={9} /> {station.name}
+                          <ChefHat size={12} /> {station.name}
                         </span>
                       ) : null;
                     })()}
-                    <h4 className="text-base font-bold text-foreground line-clamp-1 mt-0.5">{item.name}</h4>
+                    <h4 className="text-lg font-semibold text-foreground line-clamp-2 mt-1 leading-snug">{item.name}</h4>
                     {item.description && (
-                      <p className="text-xs text-muted-foreground line-clamp-2 mt-1 leading-relaxed">{item.description}</p>
+                      <p className="text-sm text-muted-foreground line-clamp-2 mt-1">{item.description}</p>
                     )}
                   </div>
 
                   <div className="flex items-center justify-between pt-2 border-t border-border/50">
                     <div className="flex flex-col">
-                      <span className="text-xl font-black text-foreground">₹{item.price.toFixed(2)}</span>
+                      <span className="text-xl font-semibold text-foreground tabular-nums">₹{item.price.toFixed(2)}</span>
                       {item.isVariablePrice && (
-                        <span className="text-[10px] font-bold text-primary flex items-center gap-1 mt-0.5">
-                          <TrendingUp size={11} /> Today: ₹{(item.effectivePrice ?? item.price).toFixed(2)}
+                        <span className="text-sm font-medium text-amber-800 dark:text-amber-300 flex items-center gap-1 mt-0.5">
+                          Today ₹{(item.effectivePrice ?? item.price).toFixed(2)}
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-semibold">
-                      <Clock size={13} />
-                      <span>{item.preparationTime}m</span>
+                    <span className={`text-sm font-medium ${item.madeToOrder ? 'text-muted-foreground' : item.portions == null ? 'text-amber-700 dark:text-amber-400' : item.portions === 0 ? 'text-red-700 dark:text-red-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
+                      {item.madeToOrder ? 'Made fresh' : item.portions == null ? 'Not cooked yet' : item.portions === 0 ? 'Sold out' : `${item.portions} ready`}
+                    </span>
+                    <div className="hidden items-center gap-1.5 text-sm text-muted-foreground" title="Cooking time">
+                      <Clock size={16} />
+                      <span>{item.preparationTime} min</span>
                     </div>
                   </div>
                 </CardContent>
@@ -986,19 +1019,19 @@ export default function MenuPage() {
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-8 px-2 text-xs font-semibold gap-1.5 text-muted-foreground hover:text-foreground"
-                    title={item.isAvailable ? 'Mark unavailable' : 'Mark available'}
+                    className="h-11 px-3 text-sm gap-2 text-muted-foreground hover:text-foreground"
+                    title={item.isAvailable ? 'Tap to stop selling' : 'Tap to start selling'}
                     onClick={() => handleToggleAvailability(item)}
                   >
                     {item.isAvailable ? (
                       <>
-                        <ToggleRight size={18} className="text-emerald-500" />
-                        <span className="text-emerald-400 font-bold">Active</span>
+                        <ToggleRight size={22} className="text-emerald-600" />
+                        <span className="text-emerald-700 dark:text-emerald-400 font-medium">Selling</span>
                       </>
                     ) : (
                       <>
-                        <ToggleLeft size={18} className="text-muted-foreground" />
-                        <span>Off</span>
+                        <ToggleLeft size={22} className="text-muted-foreground" />
+                        <span>Not selling</span>
                       </>
                     )}
                   </Button>
@@ -1007,20 +1040,20 @@ export default function MenuPage() {
                     <Button
                       variant="ghost"
                       size="icon"
-                      className="h-8 w-8 text-muted-foreground hover:text-foreground rounded-lg"
+                      className="h-11 w-11 text-muted-foreground hover:text-foreground rounded-lg"
                       onClick={() => { setSelectedItem(item); setItemDialogOpen(true); }}
-                      title="Edit dish details & day rates"
+                      title="Edit dish"
                     >
-                      <Pencil size={14} />
+                      <Pencil size={18} />
                     </Button>
                     <Button
                       variant="ghost"
                       size="icon"
-                      className="h-8 w-8 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg"
+                      className="h-11 w-11 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg"
                       onClick={() => handleDeleteItem(item)}
                       title="Delete dish"
                     >
-                      <Trash2 size={14} />
+                      <Trash2 size={18} />
                     </Button>
                   </div>
                 </div>

@@ -1,4 +1,7 @@
+import { activeMeal, lastCooked, mealSchedule, menuSection } from './stock.service';
 import prisma from '../../lib/prisma';
+import { getMainKitchen, resolveKitchenStation } from '../../lib/main-kitchen';
+import { z } from 'zod';
 import { notFoundError, badRequest } from '../../lib/errors';
 import type {
   CreateCategoryInput, UpdateCategoryInput,
@@ -81,6 +84,7 @@ export async function deleteCategory(id: string) {
 // ── Menu Items ─────────────────────────────────────────────────────────────
 
 export async function listMenuItems(filters?: {
+  current?: boolean;
   categoryId?: string;
   isAvailable?: boolean;
   isVeg?: boolean;
@@ -103,7 +107,14 @@ export async function listMenuItems(filters?: {
     },
   });
 
-  return items.map(enrichItemWithPricing);
+  if (!filters?.current) return items.map(enrichItemWithPricing);
+  // Order screen: only what can be sold now, tagged with its section.
+  const meal = activeMeal(await mealSchedule());
+  const cooked = await lastCooked(prisma);
+  return items.flatMap(item => {
+    const section = menuSection(item, meal, cooked.get(item.id));
+    return section ? [{ ...enrichItemWithPricing(item), section, cookedAt: cooked.get(item.id) ?? null }] : [];
+  });
 }
 
 export async function getMenuItemById(id: string) {
@@ -121,34 +132,40 @@ export async function getMenuItemById(id: string) {
 export async function createMenuItem(input: CreateMenuItemInput) {
   // Verify category exists
   await _ensureCategoryExists(input.categoryId);
-  const created = await prisma.menuItem.create({
-    data: input as any,
+  const created = await prisma.$transaction(async tx => tx.menuItem.create({
+    data: { ...input, kitchenStationId: await resolveKitchenStation(tx, input.kitchenStationId) } as any,
     include: {
       category: { select: { id: true, name: true, icon: true } },
       kitchenStation: { select: { id: true, name: true, color: true } },
     },
-  });
+  }));
   return enrichItemWithPricing(created);
 }
 
 export async function updateMenuItem(id: string, input: UpdateMenuItemInput) {
-  await _ensureMenuItemExists(id);
+  const existing = await _ensureMenuItemExists(id);
   if (input.categoryId) {
     await _ensureCategoryExists(input.categoryId);
   }
-  const updated = await prisma.menuItem.update({
+  const updated = await prisma.$transaction(async tx => tx.menuItem.update({
     where: { id },
-    data: input as any,
+    data: { ...input, kitchenStationId: await resolveKitchenStation(tx, input.kitchenStationId === undefined ? existing.kitchenStationId : input.kitchenStationId) } as any,
     include: {
       category: { select: { id: true, name: true, icon: true } },
       kitchenStation: { select: { id: true, name: true, color: true } },
     },
-  });
+  }));
   return enrichItemWithPricing(updated);
 }
 
 export async function deleteMenuItem(id: string) {
   await _ensureMenuItemExists(id);
+  const orderItemCount = await prisma.orderItem.count({ where: { menuItemId: id } });
+  if (orderItemCount > 0) {
+    throw badRequest(
+      `This product is used in ${orderItemCount} existing order item(s) and cannot be deleted. Mark it unavailable instead.`
+    );
+  }
   return prisma.menuItem.delete({ where: { id } });
 }
 
@@ -224,47 +241,61 @@ export async function bulkImportMenu(rows: Array<{
   isVeg?: boolean;
   preparationTime?: number;
 }>) {
-  // Collect unique category names (preserving first-seen order)
-  const categoryNames = [...new Set(rows.map(r => r.category.trim()).filter(Boolean))];
+  rows = z.array(z.object({
+    category: z.string().trim().min(1).max(100),
+    name: z.string().trim().min(1).max(200),
+    price: z.number().positive().finite(),
+    description: z.string().optional(),
+    isVeg: z.boolean().optional(),
+    preparationTime: z.number().int().positive().optional(),
+  })).min(1).parse(rows);
+  return prisma.$transaction(async tx => {
+    // Collect unique category names (preserving first-seen order)
+    const mainKitchen = await getMainKitchen(tx);
+    const categoryNames = [...new Set(rows.map(r => r.category.trim()).filter(Boolean))];
 
-  // Upsert categories
-  const categoryMap = new Map<string, string>(); // name → id
-  for (const name of categoryNames) {
-    let cat = await prisma.category.findFirst({ where: { name } });
-    if (!cat) {
-      cat = await prisma.category.create({ data: { name, displayOrder: 0 } });
+    // Upsert categories
+    const categoryMap = new Map<string, string>(); // name → id
+    let categoriesCreated = 0;
+    for (const name of categoryNames) {
+      let cat = await tx.category.findFirst({ where: { name } });
+      if (!cat) {
+        cat = await tx.category.create({ data: { name, displayOrder: 0 } });
+        categoriesCreated++;
+      }
+      categoryMap.set(name, cat.id);
     }
-    categoryMap.set(name, cat.id);
-  }
 
-  // Create menu items
-  let itemsCreated = 0;
-  for (const row of rows) {
-    const catName = row.category.trim();
-    const categoryId = categoryMap.get(catName);
-    if (!categoryId) continue;
+    // Create menu items
+    let itemsCreated = 0;
+    for (const row of rows) {
+      const catName = row.category.trim();
+      const categoryId = categoryMap.get(catName);
+      if (!categoryId) continue;
 
-    const price = Number(row.price);
-    if (!row.name?.trim() || isNaN(price) || price <= 0) continue;
+      const price = Number(row.price);
+      if (!row.name?.trim() || isNaN(price) || price <= 0) continue;
 
-    await prisma.menuItem.create({
-      data: {
-        categoryId,
-        name: row.name.trim(),
-        price,
-        description: row.description?.trim() || null,
-        isVeg: Boolean(row.isVeg),
-        preparationTime: Number(row.preparationTime) > 0 ? Number(row.preparationTime) : 10,
-        displayOrder: 0,
-      },
-    });
-    itemsCreated++;
-  }
+      await tx.menuItem.create({
+        data: {
+          categoryId,
+          kitchenStationId: mainKitchen.id,
+          name: row.name.trim(),
+          price,
+          description: row.description?.trim() || null,
+          isVeg: Boolean(row.isVeg),
+          preparationTime: Number(row.preparationTime) > 0 ? Number(row.preparationTime) : 10,
+          displayOrder: 0,
+        },
+      });
+      itemsCreated++;
+    }
 
-  return {
-    categoriesCreated: categoryNames.length,
-    itemsCreated,
-  };
+    return {
+      categoriesCreated,
+      itemsCreated,
+    };
+  }, { timeout: 30000 });
 }
 
 // ── Reset / clear all demo menu data ──────────────────────────────────────
@@ -273,6 +304,9 @@ export async function bulkImportMenu(rows: Array<{
  * Preserves orders, payments, tables, and all other data.
  */
 export async function resetMenuData() {
-  await prisma.menuItem.deleteMany({});
-  await prisma.category.deleteMany({});
+  await prisma.$transaction(async tx => {
+    if (await tx.orderItem.count()) throw badRequest('Menu items have order history. Mark them unavailable instead.');
+    await tx.menuItem.deleteMany({});
+    await tx.category.deleteMany({});
+  });
 }

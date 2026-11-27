@@ -1,8 +1,8 @@
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Bell, Clock, Plus, Menu, LayoutDashboard, ShoppingCart,
-  TableProperties, UtensilsCrossed, Monitor, Users, BarChart3, Settings,
-  Sun, Moon, Power,
+  TableProperties, UtensilsCrossed, Package, Contact, Receipt, Monitor, Users, BarChart3, Settings,
+  Sun, Moon, Power, MoreVertical, Printer, LifeBuoy, Info,
 } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
@@ -18,16 +18,24 @@ import { logout } from '@/services/auth.service';
 import { disconnectSocket } from '@/lib/socket';
 import { useTheme } from '@/lib/theme';
 import toast from 'react-hot-toast';
+import { canAccessPage } from '@/lib/permissions';
+import { AdminDevicePairing } from '../DevicePairing';
 
 const PAGE_TITLES: Record<string, { title: string; subtitle?: string }> = {
-  '/dashboard': { title: 'Dashboard', subtitle: 'Live overview and performance stats' },
-  '/orders':    { title: 'Orders & POS', subtitle: 'Point of sale order entry & checkout' },
-  '/tables':    { title: 'Floor & Tables', subtitle: 'Table seating and section management' },
-  '/menu':      { title: 'Menu Management', subtitle: 'Items, categories, pricing & recipes' },
-  '/kds':       { title: 'Kitchen Display (KDS)', subtitle: 'Real-time kitchen order tickets' },
-  '/staff':     { title: 'Staff & Shifts', subtitle: 'Team roles, attendance, and activity' },
-  '/reports':   { title: 'Reports & Analytics', subtitle: 'Sales reports, revenue, and trends' },
-  '/settings':  { title: 'Store Settings', subtitle: 'Restaurant preferences & account' },
+  '/support': { title: 'Support' },
+  '/printers': { title: 'Printers' },
+  '/about': { title: 'About' },
+  '/dashboard': { title: 'Dashboard', subtitle: 'How today is going' },
+  '/orders':    { title: 'Orders', subtitle: 'Take orders and make bills' },
+  '/tables':    { title: 'Tables', subtitle: 'See which tables are free or busy' },
+  '/menu':      { title: 'Menu', subtitle: 'Dishes, groups and prices' },
+  '/bills': { title: 'Bills', subtitle: 'Take payment for open bills' },
+  '/customers': { title: 'Customers', subtitle: 'Your customers, regulars first' },
+  '/inventory': { title: 'Stock', subtitle: 'Kitchen stock, food cooked and meal times' },
+  '/kds':       { title: 'Kitchen', subtitle: 'Dishes waiting to be cooked' },
+  '/staff':     { title: 'Staff', subtitle: 'People who use this app and their PINs' },
+  '/reports':   { title: 'Reports', subtitle: 'Sales and best selling dishes' },
+  '/settings':  { title: 'Settings', subtitle: 'Restaurant name, tax and your account' },
 };
 
 export default function Header() {
@@ -56,15 +64,15 @@ export default function Header() {
   };
 
   return (
-    <header className="flex h-[60px] shrink-0 items-center justify-between border-b border-border/80 bg-card/40 px-4 sm:px-6 backdrop-blur-md z-10">
-      <div className="flex items-center gap-3">
+    <header className="flex h-[60px] shrink-0 items-center justify-between gap-2 border-b border-border/80 bg-card/40 px-3 sm:px-6 backdrop-blur-md z-10">
+      <div className="flex min-w-0 items-center gap-2 sm:gap-3">
         {/* Mobile Navigation Drawer */}
         <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
           <SheetTrigger asChild>
             <Button
               variant="ghost"
               size="icon"
-              className="md:hidden h-9 w-9 text-muted-foreground hover:text-foreground"
+              className="md:hidden h-11 w-11 shrink-0 text-muted-foreground hover:text-foreground"
               aria-label="Open Navigation"
             >
               <Menu size={20} />
@@ -77,13 +85,16 @@ export default function Header() {
               visibleItems={[
                 { to: '/dashboard', icon: LayoutDashboard, label: 'Dashboard', roles: ['ADMIN', 'MANAGER', 'CASHIER', 'WAITER'] },
                 { to: '/orders', icon: ShoppingCart, label: 'Orders', roles: ['ADMIN', 'MANAGER', 'CASHIER', 'WAITER'] },
+                { to: '/bills', icon: Receipt, label: 'Bills', roles: ['ADMIN', 'MANAGER', 'CASHIER', 'WAITER'] },
                 { to: '/tables', icon: TableProperties, label: 'Tables', roles: ['ADMIN', 'MANAGER', 'CASHIER', 'WAITER'] },
                 { to: '/menu', icon: UtensilsCrossed, label: 'Menu', roles: ['ADMIN', 'MANAGER'] },
+                { to: '/inventory', icon: Package, label: 'Stock', roles: ['ADMIN', 'MANAGER'] },
+                { to: '/customers', icon: Contact, label: 'Customers', roles: ['ADMIN', 'MANAGER'] },
                 { to: '/kds', icon: Monitor, label: 'Kitchen', roles: ['ADMIN', 'MANAGER', 'KITCHEN'], badge: 'Live' },
                 { to: '/staff', icon: Users, label: 'Staff', roles: ['ADMIN', 'MANAGER'] },
                 { to: '/reports', icon: BarChart3, label: 'Reports', roles: ['ADMIN', 'MANAGER'] },
                 { to: '/settings', icon: Settings, label: 'Settings', roles: ['ADMIN', 'MANAGER', 'CASHIER', 'WAITER', 'KITCHEN'] },
-              ].filter(item => item.roles.includes(profile?.role ?? 'WAITER')) as any}
+              ].filter(item => canAccessPage(profile?.role ?? 'WAITER', item.to)) as any}
               profile={profile}
               handleLogout={handleLogout}
               onItemClick={() => setMobileMenuOpen(false)}
@@ -91,19 +102,20 @@ export default function Header() {
           </SheetContent>
         </Sheet>
 
-        <div className="flex items-baseline gap-2 sm:gap-3">
-          <h1 className="text-base sm:text-lg font-bold tracking-tight text-foreground">{pageInfo.title}</h1>
+        <div className="flex min-w-0 items-baseline gap-2 sm:gap-3">
+          <h1 className="truncate text-base sm:text-lg font-bold tracking-tight text-foreground">{pageInfo.title}</h1>
           {pageInfo.subtitle && (
-            <span className="hidden md:inline text-xs text-muted-foreground/80 font-normal">
+            <span className="hidden truncate text-xs text-muted-foreground/80 font-normal lg:inline">
               — {pageInfo.subtitle}
             </span>
           )}
         </div>
       </div>
 
-      <div className="flex items-center gap-3">
+      <div className="flex shrink-0 items-center gap-1 sm:gap-3">
+        <AdminDevicePairing />
         {/* Quick New Order Shortcut */}
-        {location.pathname !== '/orders' && (
+        {location.pathname !== '/orders' && profile && canAccessPage(profile.role, '/orders') && (
           <Button
             size="sm"
             onClick={() => navigate('/orders')}
@@ -125,7 +137,7 @@ export default function Header() {
           className="h-8 w-8 rounded-full text-muted-foreground hover:text-foreground relative overflow-hidden"
         >
           <span
-            className="absolute inset-0 flex items-center justify-center transition-all duration-300"
+            className="absolute inset-0 flex items-center justify-center transition-colors duration-300"
             style={{
               opacity: theme === 'dark' ? 1 : 0,
               transform: theme === 'dark' ? 'rotate(0deg) scale(1)' : 'rotate(90deg) scale(0)',
@@ -134,7 +146,7 @@ export default function Header() {
             <Moon size={16} />
           </span>
           <span
-            className="absolute inset-0 flex items-center justify-center transition-all duration-300"
+            className="absolute inset-0 flex items-center justify-center transition-colors duration-300"
             style={{
               opacity: theme === 'light' ? 1 : 0,
               transform: theme === 'light' ? 'rotate(0deg) scale(1)' : 'rotate(-90deg) scale(0)',
@@ -145,7 +157,7 @@ export default function Header() {
         </Button>
 
         {/* Live Clock Pill */}
-        <div className="flex items-center gap-2 rounded-full border border-border/80 bg-muted/40 px-3 py-1 text-xs text-muted-foreground shadow-2xs">
+        <div className="hidden sm:flex items-center gap-2 rounded-full border border-border/80 bg-muted/40 px-3 py-1 text-xs text-muted-foreground shadow-2xs">
           <Clock size={13} className="text-primary" />
           <span className="font-semibold text-foreground">
             {time.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
@@ -156,6 +168,18 @@ export default function Header() {
         </div>
 
         {/* Notifications Dropdown */}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon" aria-label="More options" title="More options" className="h-9 w-9 shrink-0 rounded-full">
+              <MoreVertical size={18} />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-48">
+            {canAccessPage(profile?.role ?? 'WAITER', '/printers') && <DropdownMenuItem onSelect={() => navigate('/printers')} className="gap-2"><Printer size={16} />Printers</DropdownMenuItem>}
+            <DropdownMenuItem onSelect={() => navigate('/support')} className="gap-2"><LifeBuoy size={16} />Support</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => navigate('/about')} className="gap-2"><Info size={16} />About</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="icon" className="relative h-8 w-8 text-muted-foreground hover:text-foreground rounded-full">
@@ -169,7 +193,7 @@ export default function Header() {
           <DropdownMenuContent align="end" className="w-80">
             <DropdownMenuLabel className="flex items-center justify-between">
               <span>Notifications</span>
-              <Badge variant="secondary" className="text-[10px] font-medium">Live</Badge>
+              <Badge variant="secondary" className="text-xs font-medium">Live</Badge>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
             <div className="py-2 px-3 text-xs text-muted-foreground space-y-2">
@@ -177,7 +201,7 @@ export default function Header() {
                 <div className="h-2 w-2 rounded-full bg-emerald-500 mt-1.5 shrink-0" />
                 <div>
                   <p className="font-medium text-foreground text-xs">Socket.IO Connected</p>
-                  <p className="text-[11px] text-muted-foreground">Real-time updates active for orders and tables.</p>
+                  <p className="text-[13px] text-muted-foreground">Real-time updates active for orders and tables.</p>
                 </div>
               </div>
             </div>

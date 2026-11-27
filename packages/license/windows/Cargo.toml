@@ -1,0 +1,17 @@
+[package]
+name = "pos-license-generator"
+version = "1.0.0"
+edition = "2021"
+
+[dependencies]
+serde_json = "1"
+hmac = "0.12"
+sha2 = "0.10"
+hex = "0.4"
+ed25519-dalek = "2"
+base64 = "0.22"
+chrono = "0.4"
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+

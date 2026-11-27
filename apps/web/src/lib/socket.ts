@@ -4,6 +4,7 @@
 import { useEffect, useRef, useCallback, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { getAccessToken } from './api';
+import { getServerUrl } from './server';
 
 const defaultSocketUrl = typeof window !== 'undefined'
   ? window.location.origin
@@ -15,14 +16,14 @@ let socket: Socket | null = null;
 
 // ── Connect / Disconnect ──────────────────────────────────────────────────
 export function connectSocket(): Socket {
-  if (socket?.connected) return socket;
+  if (socket) { if (!socket.active) socket.connect(); return socket; }
 
-  socket = io(SOCKET_URL, {
-    auth: { token: getAccessToken() },
+  socket = io(getServerUrl() || defaultSocketUrl, {
+    auth: cb => cb({ token: getAccessToken() }),
     transports: ['websocket', 'polling'],
     reconnection: true,
     reconnectionDelay: 1000,
-    reconnectionAttempts: 10,
+    reconnectionAttempts: Infinity,
   });
 
   socket.on('connect', () => {
@@ -37,6 +38,7 @@ export function connectSocket(): Socket {
   socket.on('disconnect', (reason) => {
     console.log('🔌 Socket disconnected:', reason);
   });
+  socket.on('license:blocked', () => window.dispatchEvent(new Event('license:blocked')));
 
   return socket;
 }
@@ -134,8 +136,10 @@ export function useLiveData<T>(
     if (!s) return;
 
     const listener = () => refetch();
+    s.on('connect', listener);
     socketEvents.forEach((ev) => s.on(ev, listener));
     return () => {
+      s.off('connect', listener);
       socketEvents.forEach((ev) => s.off(ev, listener));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

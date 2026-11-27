@@ -54,6 +54,16 @@ export interface MenuItem {
   imageUrl?: string;
   isAvailable: boolean;
   isVeg: boolean;
+  /** Plates cooked and still unsold; null until cooking is first recorded. */
+  portions?: number | null;
+  /** plate, piece or count (nos). */
+  stockUnit?: string;
+  /** Made fresh per order, so it is always sellable without recording cooking. */
+  madeToOrder?: boolean;
+  /** On the order screen: READY, MADE_TO_ORDER or LEFTOVER (from an earlier meal). */
+  section?: 'READY' | 'MADE_TO_ORDER' | 'LEFTOVER';
+  /** Time of the latest cooking batch. */
+  cookedAt?: string | null;
   preparationTime: number;
   displayOrder: number;
   createdAt: string;
@@ -79,6 +89,8 @@ export interface OrderItem {
   id: string;
   menuItemId: string;
   menuItemName: string;
+  /** Packed to take away, even on a dine-in bill. */
+  isParcel?: boolean;
   kitchenStationId?: string | null;
   quantity: number;
   unitPrice: number;
@@ -91,6 +103,8 @@ export interface OrderItem {
 }
 
 export interface Order {
+  seatNumbers?: number[];
+  payment?: Payment | null;
   id: string;
   orderNumber: number;
   tableId?: string;
@@ -98,8 +112,9 @@ export interface Order {
   userId: string;
   userName: string;
   type: 'DINE_IN' | 'TAKEAWAY' | 'DELIVERY';
-  status: 'PENDING' | 'CONFIRMED' | 'PREPARING' | 'READY' | 'SERVED' | 'COMPLETED' | 'CANCELLED';
+  status: 'PENDING' | 'CONFIRMED' | 'PREPARING' | 'READY' | 'SERVED' | 'COMPLETED' | 'CANCELLED' | 'VOIDED';
   customerName?: string;
+  customerPhone?: string | null;
   note?: string;
   items: OrderItem[];
   subtotal: number;
@@ -118,7 +133,7 @@ export interface Payment {
   id: string;
   orderId: string;
   orderNumber: number;
-  method: 'CASH' | 'CARD' | 'UPI';
+  method: 'CASH' | 'CARD' | 'UPI' | 'WALLET' | 'SPLIT';
   amount: number;
   tip: number;
   change?: number;

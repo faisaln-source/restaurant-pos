@@ -4,7 +4,7 @@ import {
   Plus, Pencil, Trash2, LayoutGrid, Map,
   Users, Database, CheckCircle, Clock, Sparkles, MoreHorizontal,
   Layers, Wand2, Receipt, ArrowRight, UtensilsCrossed, Calendar,
-  ShoppingBag, Check, CreditCard, PlusCircle,
+  ShoppingBag, Check, CreditCard, PlusCircle, Armchair,
 } from 'lucide-react';
 
 import toast from 'react-hot-toast';
@@ -20,8 +20,11 @@ import { updateExtraCharges } from '../services/order.service';
 import { getPaymentByOrderId } from '../services/payment.service';
 import { useSocketEvent } from '../lib/socket';
 import { printSeatBill } from '../lib/kitchenTicket';
-import PaymentModal from '../components/PaymentModal';
 import ReceiptModal from '../components/ReceiptModal';
+import PaymentConfirmationModal from '../components/PaymentConfirmationModal';
+import { seatBalance } from '../lib/billBalances';
+import SeatReservationModal from '../components/SeatReservationModal';
+import { useAuthStore } from '../store/authStore';
 import type { Table, Order, Payment } from '../lib/types';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -43,28 +46,28 @@ import {
 
 // ── Status config ───────────────────────────────────────────────────────────
 const STATUS_CONFIG = {
-  AVAILABLE: { label: 'Available', color: '#22c55e', icon: CheckCircle, bg: 'rgba(34,197,94,0.14)', variant: 'default' as const },
-  OCCUPIED:  { label: 'Occupied',  color: '#f97316', icon: Clock,        bg: 'rgba(249,115,22,0.14)', variant: 'secondary' as const },
-  RESERVED:  { label: 'Reserved',  color: '#6366f1', icon: Clock,        bg: 'rgba(99,102,241,0.14)', variant: 'secondary' as const },
+  AVAILABLE: { label: 'Free', color: '#22c55e', icon: CheckCircle, bg: 'rgba(34,197,94,0.14)', variant: 'default' as const },
+  OCCUPIED:  { label: 'Busy',      color: '#f97316', icon: Clock,        bg: 'rgba(249,115,22,0.14)', variant: 'secondary' as const },
+  RESERVED:  { label: 'Booked',    color: '#6366f1', icon: Clock,        bg: 'rgba(99,102,241,0.14)', variant: 'secondary' as const },
   CLEANING:  { label: 'Cleaning',  color: '#f59e0b', icon: Sparkles,     bg: 'rgba(245,158,11,0.14)', variant: 'outline' as const },
 } as const;
 
 type TableStatus = keyof typeof STATUS_CONFIG;
 
 const ORDER_STATUS_CONFIG: Record<string, { label: string; color: string; bg: string }> = {
-  PENDING:   { label: 'Pending',   color: '#f59e0b', bg: 'rgba(245,158,11,0.15)' },
-  CONFIRMED: { label: 'Confirmed', color: '#6366f1', bg: 'rgba(99,102,241,0.15)' },
-  PREPARING: { label: 'Preparing', color: '#f97316', bg: 'rgba(249,115,22,0.15)' },
-  READY:     { label: 'Ready',     color: '#22c55e', bg: 'rgba(34,197,94,0.15)' },
+  PENDING:   { label: 'Waiting',   color: '#f59e0b', bg: 'rgba(245,158,11,0.15)' },
+  CONFIRMED: { label: 'Accepted', color: '#6366f1', bg: 'rgba(99,102,241,0.15)' },
+  PREPARING: { label: 'Cooking', color: '#f97316', bg: 'rgba(249,115,22,0.15)' },
+  READY:     { label: 'Ready to serve',     color: '#22c55e', bg: 'rgba(34,197,94,0.15)' },
   SERVED:    { label: 'Served',    color: '#06b6d4', bg: 'rgba(6,182,212,0.15)' },
-  COMPLETED: { label: 'Completed', color: '#10b981', bg: 'rgba(16,185,129,0.15)' },
+  COMPLETED: { label: 'Paid', color: '#10b981', bg: 'rgba(16,185,129,0.15)' },
   CANCELLED: { label: 'Cancelled', color: '#ef4444', bg: 'rgba(239,68,68,0.15)' },
-  VOIDED:    { label: 'Voided',    color: '#ef4444', bg: 'rgba(239,68,68,0.15)' },
+  VOIDED:    { label: 'Cancelled',    color: '#ef4444', bg: 'rgba(239,68,68,0.15)' },
 };
 
 // Constants for floor plan sizing
-const TABLE_WIDTH = 148;
-const TABLE_HEIGHT = 96;
+const TABLE_WIDTH = 156;
+const TABLE_HEIGHT = 104;
 const GRID_STEP = 24;
 
 /** Calculate clean non-overlapping grid layout for tables in a section */
@@ -110,6 +113,7 @@ function TableOrdersSheet({
   onViewReceipt: (order: Order) => void;
 }) {
   const navigate = useNavigate();
+  const canSettle = useAuthStore(s => ['ADMIN', 'MANAGER', 'CASHIER'].includes(s.profile?.role || ''));
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(false);
   const [filter, setFilter] = useState<'active' | 'completed' | 'all'>('active');
@@ -117,9 +121,12 @@ function TableOrdersSheet({
   const [extraInput, setExtraInput] = useState('');
   const [savingExtra, setSavingExtra] = useState(false);
   const [selectedSeatsToPay, setSelectedSeatsToPay] = useState<number[]>([]);
+  const [selectedSeatOrderId, setSelectedSeatOrderId] = useState('');
+  const [seatEditor, setSeatEditor] = useState<Order | null>(null);
 
   useEffect(() => {
     setSelectedSeatsToPay([]);
+    setSelectedSeatOrderId('');
   }, [open, table?.id]);
 
 
@@ -153,6 +160,8 @@ function TableOrdersSheet({
   }, [open, table]);
 
   useSocketEvent('order:new', refreshOrders);
+  useSocketEvent('order:updated', refreshOrders);
+  useSocketEvent('connect', refreshOrders);
   useSocketEvent('order:statusChanged', refreshOrders);
   useSocketEvent('payment:completed', refreshOrders);
 
@@ -214,22 +223,22 @@ function TableOrdersSheet({
       <SheetContent side="right" className="w-full sm:max-w-lg p-0 flex flex-col bg-card border-l border-border text-foreground">
         {/* Drawer Header */}
         <SheetHeader className="p-6 border-b border-border bg-muted/30">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-start justify-between gap-3 pr-10">
+            <div className="flex min-w-0 items-center gap-3">
               <div
                 className="flex h-12 w-12 items-center justify-center rounded-2xl border-2 text-white shadow-lg shrink-0"
                 style={{ borderColor: cfg.color, backgroundColor: `${cfg.color}20` }}
               >
                 <UtensilsCrossed className="h-6 w-6" style={{ color: cfg.color }} />
               </div>
-              <div>
-                <SheetTitle className="text-xl font-black text-foreground flex items-center gap-2">
+              <div className="min-w-0">
+                <SheetTitle className="text-xl font-semibold text-foreground flex items-center gap-2 break-all">
                   Table {table.name}
                 </SheetTitle>
                 <SheetDescription className="text-xs text-muted-foreground mt-0.5 flex items-center gap-2">
                   <span>{table.floorSection ?? 'General Section'}</span>
                   <span>•</span>
-                  <span>{table.capacity} Guest Seats</span>
+                  <span>{table.capacity} seats</span>
                 </SheetDescription>
               </div>
             </div>
@@ -239,10 +248,10 @@ function TableOrdersSheet({
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-bold transition-all hover:scale-105 cursor-pointer shadow-xs"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-bold transition-colors hover:scale-105 cursor-pointer shadow-xs"
                   style={{ backgroundColor: cfg.bg, color: cfg.color, borderColor: `${cfg.color}40` }}
                 >
-                  <span className="h-2 w-2 rounded-full animate-pulse" style={{ backgroundColor: cfg.color }} />
+                  <span className="h-2 w-2 rounded-full " style={{ backgroundColor: cfg.color }} />
                   {cfg.label}
                   <MoreHorizontal className="h-3.5 w-3.5 ml-0.5 opacity-70" />
                 </button>
@@ -278,7 +287,7 @@ function TableOrdersSheet({
                   {activeOrders.length} Active {activeOrders.length === 1 ? 'Order' : 'Orders'}
                 </span>
               </div>
-              <div className="font-mono font-black text-sm text-orange-400">
+              <div className="tabular-nums font-semibold text-sm text-orange-400">
                 Total: ₹{totalActiveBill.toFixed(2)}
               </div>
             </div>
@@ -289,7 +298,7 @@ function TableOrdersSheet({
             <button
               type="button"
               onClick={() => setFilter('active')}
-              className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+              className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                 filter === 'active'
                   ? 'bg-primary text-primary-foreground shadow-xs'
                   : 'bg-muted text-muted-foreground hover:text-foreground'
@@ -300,7 +309,7 @@ function TableOrdersSheet({
             <button
               type="button"
               onClick={() => setFilter('completed')}
-              className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+              className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                 filter === 'completed'
                   ? 'bg-primary text-primary-foreground shadow-xs'
                   : 'bg-muted text-muted-foreground hover:text-foreground'
@@ -311,7 +320,7 @@ function TableOrdersSheet({
             <button
               type="button"
               onClick={() => setFilter('all')}
-              className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+              className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                 filter === 'all'
                   ? 'bg-primary text-primary-foreground shadow-xs'
                   : 'bg-muted text-muted-foreground hover:text-foreground'
@@ -334,7 +343,7 @@ function TableOrdersSheet({
             activeOrders.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-16 text-center text-muted-foreground gap-3 border border-dashed border-border rounded-2xl p-8">
                 <div className="h-14 w-14 rounded-2xl bg-muted flex items-center justify-center text-2xl">
-                  🍽️
+                  <UtensilsCrossed size={32} className="text-muted-foreground/60" />
                 </div>
                 <div>
                   <p className="font-bold text-sm text-foreground">No Active Orders Found</p>
@@ -360,10 +369,11 @@ function TableOrdersSheet({
                   const orderTotal = order.totalAmount || 0;
                   // Effective tax rate from stored amounts (fallback 5%)
                   const taxRate = orderSub > 0 ? orderTax / orderSub : 0.05;
-                  const seatNumbers = [...new Set(orderItems.map(i => i.seatNumber).filter((s): s is number => s != null))].sort((a, b) => a - b);
+                  const assignedSeats = [...new Set([...(order.seatNumbers ?? []), ...orderItems.map(i => i.seatNumber).filter((s): s is number => s != null)])].sort((a, b) => a - b);
+                  const seatNumbers = assignedSeats.length === table.capacity ? [] : assignedSeats;
                   const unpaidItems = orderItems.filter(i => !i.isPaid);
                   const unpaidSub = unpaidItems.reduce((s, i) => s + (i.totalPrice ?? i.unitPrice * i.quantity), 0);
-                  const unpaidTotal = unpaidSub * (1 + taxRate) + (unpaidItems.length > 0 ? orderExtra : 0);
+                  const unpaidTotal = Math.max(0, orderTotal - Number(order.payment?.amount ?? 0) + Number(order.payment?.tip ?? 0));
                   const allPaid = orderItems.length > 0 && unpaidItems.length === 0;
 
                   return (
@@ -371,35 +381,37 @@ function TableOrdersSheet({
                       {/* Order Header */}
                       <div className={`flex items-center justify-between p-4 border-b border-border ${orderIdx === 0 ? 'bg-emerald-500/5' : 'bg-indigo-500/5'}`}>
                         <div className="flex items-center gap-2.5">
-                          <div className={`flex h-9 w-9 items-center justify-center rounded-xl font-mono font-black text-xs border ${orderIdx === 0 ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30' : 'bg-indigo-500/20 text-indigo-400 border-indigo-500/30'}`}>
+                          <div className={`flex h-9 w-9 items-center justify-center rounded-xl tabular-nums font-semibold text-xs border ${orderIdx === 0 ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30' : 'bg-indigo-500/20 text-indigo-400 border-indigo-500/30'}`}>
                             #{order.orderNumber}
                           </div>
                           <div>
                             <div className="flex items-center gap-2">
-                              <span className="font-black text-sm text-foreground">
+                              <span className="font-semibold text-sm text-foreground">
                                 {order.customerName ? `${order.customerName}` : `Customer ${orderIdx + 1}`}
                               </span>
-                              <Badge className={`text-[10px] font-black uppercase ${orderIdx === 0 ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30' : 'bg-indigo-500/20 text-indigo-400 border-indigo-500/30'}`}>
-                                {seatNumbers.length > 0 ? `Seats ${seatNumbers.map(s => `S${s}`).join(', ')}` : 'Full Table'}
+                              <Badge className={`text-xs font-semibold uppercase ${orderIdx === 0 ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30' : 'bg-indigo-500/20 text-indigo-400 border-indigo-500/30'}`}>
+                                {seatNumbers.length > 0 ? `Seats ${seatNumbers.join(', ')}` : 'Whole table'}
                               </Badge>
                             </div>
-                            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground mt-0.5">
+                            <div className="flex items-center gap-1.5 text-[13px] text-muted-foreground mt-0.5">
                               <Clock className="h-3 w-3" />
                               <span>{new Date(order.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                             </div>
                           </div>
                         </div>
                         <div className="text-right">
-                          <span className="text-[10px] text-muted-foreground uppercase tracking-wider block font-bold">Due</span>
-                          <span className={`font-mono font-black text-base leading-tight ${orderIdx === 0 ? 'text-emerald-400' : 'text-indigo-400'}`}>
+                          <span className="text-xs text-muted-foreground block font-bold">Due</span>
+                          <span className={`tabular-nums font-semibold text-base leading-tight ${orderIdx === 0 ? 'text-emerald-400' : 'text-indigo-400'}`}>
                             ₹{allPaid ? '0.00' : unpaidTotal.toFixed(2)}
                           </span>
                         </div>
                       </div>
 
                       {/* Order Items */}
+                      <div className="px-4 pt-3"><Button size="sm" variant="outline" onClick={() => setSeatEditor(order)}>Edit group seats</Button></div>
+                      {seatEditor?.id === order.id && <SeatReservationModal order={seatEditor} table={table} onClose={() => setSeatEditor(null)} onSaved={() => { setSeatEditor(null); refreshOrders(); }} />}
                       <div className="p-4 space-y-3">
-                        <p className="text-[11px] font-black uppercase tracking-wider text-muted-foreground flex items-center justify-between border-b border-border pb-2">
+                        <p className="text-[13px] font-semibold text-muted-foreground flex items-center justify-between border-b border-border pb-2">
                           <span>Items</span>
                           <span>{orderItems.length} items</span>
                         </p>
@@ -408,7 +420,7 @@ function TableOrdersSheet({
                           {orderItems.map((item, idx) => (
                             <div key={item.id || idx} className="pt-2.5 first:pt-0 flex items-center justify-between text-xs">
                               <div className="flex items-center gap-2.5 min-w-0">
-                                <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-muted text-xs font-black text-primary shrink-0">
+                                <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-muted text-xs font-semibold text-primary shrink-0">
                                   {item.quantity}×
                                 </span>
                                 <div className="min-w-0">
@@ -418,30 +430,30 @@ function TableOrdersSheet({
                                     </span>
                                     {item.seatNumber != null && (
                                       <span
-                                        className="text-[9px] font-black px-1.5 py-0.5 rounded text-white shrink-0"
+                                        className="text-xs font-semibold px-1.5 py-0.5 rounded text-white shrink-0"
                                         style={{ backgroundColor: SEAT_COLORS[(item.seatNumber - 1) % SEAT_COLORS.length] }}
                                       >
                                         S{item.seatNumber}
                                       </span>
                                     )}
                                     {item.isPaid && (
-                                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                                      <span className="text-xs font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
                                         ✓ PAID
                                       </span>
                                     )}
                                   </div>
                                   {item.note && (
-                                    <span className="text-[10px] text-amber-400 block truncate">
+                                    <span className="text-xs text-amber-400 block truncate">
                                       Note: {item.note}
                                     </span>
                                   )}
                                 </div>
                               </div>
                               <div className="flex items-center gap-2 shrink-0">
-                                <span className="text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider bg-muted text-muted-foreground border border-border">
+                                <span className="text-xs px-2 py-0.5 rounded-full font-bold bg-muted text-muted-foreground border border-border">
                                   {item.status}
                                 </span>
-                                <span className="font-mono font-black text-foreground text-sm">
+                                <span className="tabular-nums font-semibold text-foreground text-sm">
                                   ₹{(item.totalPrice ?? item.unitPrice * item.quantity).toFixed(2)}
                                 </span>
                               </div>
@@ -453,21 +465,21 @@ function TableOrdersSheet({
                         <div className="pt-3 border-t border-border space-y-1.5 text-xs">
                           <div className="flex justify-between text-muted-foreground">
                             <span>Subtotal</span>
-                            <span className="font-mono text-foreground">₹{orderSub.toFixed(2)}</span>
+                            <span className="tabular-nums text-foreground">₹{orderSub.toFixed(2)}</span>
                           </div>
                           <div className="flex justify-between text-muted-foreground">
-                            <span>GST (5%)</span>
-                            <span className="font-mono text-foreground">₹{orderTax.toFixed(2)}</span>
+                            <span>GST ({orderSub > 0 ? Number((orderTax / orderSub * 100).toFixed(2)) : 0}%)</span>
+                            <span className="tabular-nums text-foreground">₹{orderTax.toFixed(2)}</span>
                           </div>
                           {orderExtra > 0 && (
                             <div className="flex justify-between text-muted-foreground">
                               <span>Extra Charges</span>
-                              <span className="font-mono text-amber-400 font-bold">₹{orderExtra.toFixed(2)}</span>
+                              <span className="tabular-nums text-amber-400 font-bold">₹{orderExtra.toFixed(2)}</span>
                             </div>
                           )}
-                          <div className="flex justify-between font-black text-foreground text-sm pt-2 border-t border-border">
+                          <div className="flex justify-between font-semibold text-foreground text-sm pt-2 border-t border-border">
                             <span>Total</span>
-                            <span className="font-mono text-emerald-400">₹{orderTotal.toFixed(2)}</span>
+                            <span className="tabular-nums text-emerald-400">₹{orderTotal.toFixed(2)}</span>
                           </div>
                         </div>
 
@@ -475,8 +487,8 @@ function TableOrdersSheet({
                         {seatNumbers.length > 0 && (() => {
                           return (
                             <div className="pt-3 border-t border-border space-y-2">
-                              <span className="text-[11px] font-black uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                                <span>🪑</span> Split Bill by Seat
+                              <span className="text-[13px] font-semibold text-muted-foreground flex items-center gap-1.5">
+                                <Armchair size={14} /> {canSettle ? 'Split bill by seat' : 'Seats in this group'}
                               </span>
                               <div className="space-y-1.5">
                                 {seatNumbers.map(seat => {
@@ -484,16 +496,16 @@ function TableOrdersSheet({
                                   const seatUnpaidItems = seatItems.filter(i => !i.isPaid);
                                   const seatSub = seatItems.reduce((s, i) => s + (i.totalPrice ?? i.unitPrice * i.quantity), 0);
                                   const seatUnpaidSub = seatUnpaidItems.reduce((s, i) => s + (i.totalPrice ?? i.unitPrice * i.quantity), 0);
-                                  const seatTotal = seatSub * (1 + taxRate);
-                                  const seatUnpaidTotal = seatUnpaidSub * (1 + taxRate);
+                                  const seatTotal = seatBalance(order, [seat], true);
+                                  const seatUnpaidTotal = seatBalance(order, [seat]);
                                   const isSeatPaid = seatItems.length > 0 && seatUnpaidItems.length === 0;
                                   const color = SEAT_COLORS[(seat - 1) % SEAT_COLORS.length];
-                                  const isSelected = selectedSeatsToPay.includes(seat);
+                                  const isSelected = selectedSeatOrderId === order.id && selectedSeatsToPay.includes(seat);
 
                                   return (
                                     <div
                                       key={seat}
-                                      className={`flex items-center justify-between p-2.5 rounded-xl border transition-all ${
+                                      className={`flex items-center justify-between p-2.5 rounded-xl border transition-colors ${
                                         isSeatPaid
                                           ? 'bg-emerald-500/5 border-emerald-500/20 opacity-80'
                                           : isSelected
@@ -502,15 +514,18 @@ function TableOrdersSheet({
                                       }`}
                                     >
                                       <div className="flex items-center gap-2.5 min-w-0">
-                                        {!isSeatPaid && (
+                                        {canSettle && !isSeatPaid && seatUnpaidItems.length > 0 && (
                                           <input
                                             type="checkbox"
+                                            aria-label={`Select seat ${seat} for payment`}
                                             checked={isSelected}
                                             onChange={(e) => {
+                                              const previous = selectedSeatOrderId === order.id ? selectedSeatsToPay : [];
+                                              setSelectedSeatOrderId(order.id);
                                               if (e.target.checked) {
-                                                setSelectedSeatsToPay(prev => [...prev, seat]);
+                                                setSelectedSeatsToPay([...previous, seat]);
                                               } else {
-                                                setSelectedSeatsToPay(prev => prev.filter(s => s !== seat));
+                                                setSelectedSeatsToPay(previous.filter(s => s !== seat));
                                               }
                                             }}
                                             className="rounded border-border text-primary cursor-pointer h-4 w-4"
@@ -518,20 +533,20 @@ function TableOrdersSheet({
                                         )}
                                         <div>
                                           <div className="flex items-center gap-1.5">
-                                            <span className="text-xs font-black" style={{ color }}>Seat {seat}</span>
+                                            <span className="text-xs font-semibold" style={{ color }}>Seat {seat}</span>
                                             {isSeatPaid ? (
-                                              <span className="text-[9px] font-bold px-1.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">✓ PAID</span>
+                                              <span className="text-xs font-bold px-1.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">✓ PAID</span>
                                             ) : (
-                                              <span className="text-[10px] text-muted-foreground">{seatItems.length} item{seatItems.length > 1 ? 's' : ''}</span>
+                                              <span className="text-xs text-muted-foreground">{seatItems.length} item{seatItems.length > 1 ? 's' : ''}</span>
                                             )}
                                           </div>
-                                          <div className="text-[10px] text-muted-foreground truncate max-w-[170px]">
+                                          <div className="text-xs text-muted-foreground truncate max-w-[170px]">
                                             {seatItems.map(i => `${i.menuItemName}×${i.quantity}`).join(', ')}
                                           </div>
                                         </div>
                                       </div>
                                       <div className="flex items-center gap-1.5 shrink-0">
-                                        <span className="font-mono font-black text-xs mr-1" style={{ color: isSeatPaid ? '#10b981' : undefined }}>
+                                        <span className="tabular-nums font-semibold text-xs mr-1" style={{ color: isSeatPaid ? '#10b981' : undefined }}>
                                           ₹{isSeatPaid ? seatTotal.toFixed(2) : seatUnpaidTotal.toFixed(2)}
                                         </span>
                                         <button
@@ -544,15 +559,17 @@ function TableOrdersSheet({
                                               tableName: table.name,
                                               restName,
                                               sub: seatSub,
-                                              tax: seatSub * 0.05,
+                                              tax: orderSub > 0 ? seatSub * orderTax / orderSub : 0,
+                                              extraCharges: orderSub > 0 ? Math.max(0, seatTotal - seatSub - seatSub * orderTax / orderSub) : 0,
                                               total: seatTotal,
                                             });
                                           }}
-                                          className="h-6 px-2 rounded-lg text-[10px] font-bold border border-border/60 hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer flex items-center gap-1"
+                                          className="h-6 px-2 rounded-lg text-xs font-bold border border-border/60 hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer flex items-center gap-1"
+                                          style={{ display: canSettle ? undefined : 'none' }}
                                         >
-                                          🖨️
+                                          <Receipt size={14} />
                                         </button>
-                                        {!isSeatPaid && (
+                                        {canSettle && !isSeatPaid && seatUnpaidItems.length > 0 && (
                                           <Button
                                             size="sm"
                                             onClick={() => {
@@ -563,9 +580,9 @@ function TableOrdersSheet({
                                                 amount: seatUnpaidTotal,
                                               });
                                             }}
-                                            className="h-6 px-2 text-[10px] font-black bg-primary hover:bg-primary/90 text-primary-foreground rounded-lg cursor-pointer"
+                                            className="h-9 px-3 gap-1.5 text-sm font-semibold bg-primary hover:bg-primary/90 text-primary-foreground rounded-lg cursor-pointer"
                                           >
-                                            💳 Settle
+                                            <CreditCard size={14} /> Settle
                                           </Button>
                                         )}
                                       </div>
@@ -574,11 +591,11 @@ function TableOrdersSheet({
                                 })}
                               </div>
 
-                              {/* Multi-seat settle */}
-                              {selectedSeatsToPay.length > 1 && (() => {
+                              {/* Settle selected seats */}
+                              {canSettle && selectedSeatOrderId === order.id && selectedSeatsToPay.length > 0 && (() => {
                                 const selItems = orderItems.filter(i => selectedSeatsToPay.includes(i.seatNumber!) && !i.isPaid);
                                 const selSub = selItems.reduce((s, i) => s + (i.totalPrice ?? i.unitPrice * i.quantity), 0);
-                                const selTotal = selSub * 1.05;
+                                const selTotal = seatBalance(order, selectedSeatsToPay);
                                 return (
                                   <Button
                                     size="sm"
@@ -590,9 +607,9 @@ function TableOrdersSheet({
                                         amount: selTotal,
                                       });
                                     }}
-                                    className="w-full h-9 font-black text-xs bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl shadow-md cursor-pointer flex items-center justify-center gap-2 transition-all animate-in zoom-in-95"
+                                    className="w-full h-9 font-semibold text-xs bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl shadow-md cursor-pointer flex items-center justify-center gap-2 transition-colors animate-in zoom-in-95"
                                   >
-                                    <CreditCard size={14} /> Settle Selected ({selectedSeatsToPay.map(s => `S${s}`).join(', ')}) — ₹{selTotal.toFixed(2)}
+                                    <CreditCard size={16} /> Take payment for seats {selectedSeatsToPay.join(', ')} · ₹{selTotal.toFixed(2)}
                                   </Button>
                                 );
                               })()}
@@ -608,8 +625,9 @@ function TableOrdersSheet({
                         ) : (
                           <Button
                             size="lg"
-                            onClick={() => { onClose(); onPayOrder(order); }}
-                            className="w-full mt-3 font-black text-sm bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white gap-2 rounded-2xl shadow-lg cursor-pointer h-12 uppercase tracking-wide active:scale-98 transition-all"
+                            onClick={() => { if (canSettle) { onClose(); onPayOrder(order); } }}
+                            style={{ display: canSettle ? undefined : 'none' }}
+                            className="w-full mt-3 font-semibold text-sm bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white gap-2 rounded-2xl shadow-lg cursor-pointer h-12 active:scale-98 transition-colors"
                           >
                             <CreditCard size={16} /> Settle {order.customerName || `Order #${order.orderNumber}`} — ₹{unpaidTotal.toFixed(2)}
                           </Button>
@@ -623,7 +641,7 @@ function TableOrdersSheet({
           ) : filteredOrders.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16 text-center text-muted-foreground gap-3 border border-dashed border-border rounded-2xl p-8">
               <div className="h-14 w-14 rounded-2xl bg-muted flex items-center justify-center text-2xl">
-                📜
+                <Receipt size={32} className="text-muted-foreground/60" />
               </div>
               <div>
                 <p className="font-bold text-sm text-foreground">No Past Orders Found</p>
@@ -643,21 +661,21 @@ function TableOrdersSheet({
               return (
                 <Card
                   key={order.id}
-                  className="border border-border bg-card shadow-sm rounded-2xl overflow-hidden hover:border-border/80 transition-all"
+                  className="border border-border bg-card shadow-sm rounded-2xl overflow-hidden hover:border-border/80 transition-colors"
                 >
                   <div className="flex items-center justify-between p-4 border-b border-border bg-muted/30">
                     <div className="flex items-center gap-2.5">
-                      <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary/15 text-primary font-mono font-black text-xs">
+                      <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary/15 text-primary tabular-nums font-semibold text-xs">
                         #{order.orderNumber}
                       </div>
                       <div>
                         <div className="flex items-center gap-2">
                           <span className="font-bold text-sm text-foreground">Order #{order.orderNumber}</span>
-                          <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">
+                          <span className="text-xs text-muted-foreground font-semibold">
                             {order.type.replace('_', ' ')}
                           </span>
                         </div>
-                        <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground mt-0.5">
+                        <div className="flex items-center gap-1.5 text-[13px] text-muted-foreground mt-0.5">
                           <Clock className="h-3 w-3" />
                           <span>{formattedTime}</span>
                         </div>
@@ -666,7 +684,7 @@ function TableOrdersSheet({
 
                     <Badge
                       variant="outline"
-                      className="text-[10px] font-bold px-2.5 py-0.5 rounded-full border shadow-2xs"
+                      className="text-xs font-bold px-2.5 py-0.5 rounded-full border shadow-2xs"
                       style={{ backgroundColor: statusCfg.bg, color: statusCfg.color, borderColor: `${statusCfg.color}40` }}
                     >
                       {statusCfg.label}
@@ -678,14 +696,14 @@ function TableOrdersSheet({
                       {(order.items ?? []).map((item, idx) => (
                         <div key={item.id || idx} className="pt-1.5 first:pt-0 flex items-center justify-between text-xs">
                           <span className="text-foreground">{item.quantity}× {item.menuItemName}</span>
-                          <span className="font-mono text-muted-foreground">₹{(item.totalPrice ?? item.unitPrice * item.quantity).toFixed(2)}</span>
+                          <span className="tabular-nums text-muted-foreground">₹{(item.totalPrice ?? item.unitPrice * item.quantity).toFixed(2)}</span>
                         </div>
                       ))}
                     </div>
 
-                    <div className="pt-2 border-t border-border flex justify-between font-black text-foreground text-xs">
+                    <div className="pt-2 border-t border-border flex justify-between font-semibold text-foreground text-xs">
                       <span>Total Settled</span>
-                      <span className="font-mono text-primary">₹{order.totalAmount.toFixed(2)}</span>
+                      <span className="tabular-nums text-primary">₹{order.totalAmount.toFixed(2)}</span>
                     </div>
 
                     <Button
@@ -814,7 +832,7 @@ function TableDialog({
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="sm:max-w-[440px]">
         <DialogHeader>
-          <DialogTitle>{table ? 'Edit Table' : 'New Table'}</DialogTitle>
+          <DialogTitle>{table ? 'Edit table' : 'New table'}</DialogTitle>
           <DialogDescription>
             Configure table name, seat capacity, and floor location.
           </DialogDescription>
@@ -897,7 +915,7 @@ function TableDialog({
               Cancel
             </Button>
             <Button type="submit" disabled={loading}>
-              {loading ? 'Saving...' : 'Save Table'}
+              {loading ? 'Saving' : 'Save table'}
             </Button>
           </DialogFooter>
         </form>
@@ -925,6 +943,7 @@ function SectionCanvas({
   onDelete?: (t: Table) => void;
 }) {
   const [dragging, setDragging] = useState<{ id: string; startX: number; startY: number; offsetX: number; offsetY: number } | null>(null);
+  const canManage = useAuthStore(s => ['ADMIN', 'MANAGER'].includes(s.profile?.role || ''));
   const [positions, setPositions] = useState<Record<string, { x: number; y: number }>>({});
   const canvasRef = useRef<HTMLDivElement>(null);
   const dragMovedRef = useRef(false);
@@ -1060,9 +1079,9 @@ function SectionCanvas({
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <span className="font-black text-sm uppercase tracking-wider text-foreground">{section}</span>
-              <Badge variant="outline" className="text-[10px] font-bold px-2 py-0 border-border/70">
-                {tables.length} {tables.length === 1 ? 'Table' : 'Tables'}
+              <span className="font-semibold text-sm text-foreground">{section}</span>
+              <Badge variant="outline" className="text-xs font-bold px-2 py-0 border-border/70">
+                {tables.length} {tables.length === 1 ? 'table' : 'tables'}
               </Badge>
             </div>
           </div>
@@ -1073,12 +1092,12 @@ function SectionCanvas({
           <div className="hidden sm:flex items-center gap-2.5 text-xs font-semibold text-muted-foreground bg-background/50 px-3 py-1.5 rounded-xl border border-border/60">
             <span className="flex items-center gap-1.5 text-emerald-400">
               <span className="h-2 w-2 rounded-full bg-emerald-400" />
-              {availableCount} Available
+              {availableCount} free
             </span>
             <span className="text-border">|</span>
             <span className="flex items-center gap-1.5 text-orange-400">
               <span className="h-2 w-2 rounded-full bg-orange-400" />
-              {occupiedCount} Occupied
+              {occupiedCount} busy
             </span>
           </div>
 
@@ -1091,7 +1110,7 @@ function SectionCanvas({
             className="h-8 gap-1.5 text-xs font-bold rounded-xl border-border/80 hover:bg-muted/80 shadow-2xs cursor-pointer"
             title="Auto align tables into a non-overlapping grid"
           >
-            <Wand2 className="h-3.5 w-3.5 text-primary" /> Auto Arrange
+            <Wand2 className="h-4 w-4 text-primary" /> Tidy up
           </Button>
         </div>
       </div>
@@ -1099,7 +1118,7 @@ function SectionCanvas({
       {/* Interactive Dot Grid Canvas */}
       <div
         ref={canvasRef}
-        className="relative w-full overflow-hidden select-none transition-all duration-200"
+        className="relative w-full overflow-hidden select-none transition-colors duration-200"
         style={{
           minHeight: `${canvasHeight}px`,
           backgroundColor: 'var(--canvas-bg, hsl(var(--muted)/0.3))',
@@ -1124,17 +1143,16 @@ function SectionCanvas({
           return (
             <div
               key={table.id}
-              className={`absolute w-[148px] h-[96px] rounded-2xl p-2.5 flex flex-col justify-between transition-all select-none border-2 cursor-pointer ${
+              className={`absolute w-[156px] h-[104px] rounded-2xl px-2.5 py-2 flex flex-col justify-between transition-colors select-none border-2 cursor-pointer ${
                 isCurrentDragging
-                  ? 'scale-[1.04] shadow-2xl ring-2 ring-primary z-40 cursor-grabbing'
-                  : 'shadow-md hover:shadow-xl hover:-translate-y-0.5 hover:ring-2 hover:ring-primary/40 z-10 group'
+                  ? 'shadow-lg ring-2 ring-primary z-40 cursor-grabbing'
+                  : 'shadow-sm hover:ring-2 hover:ring-primary/40 z-10 group'
               }`}
               style={{
                 left: pos.x,
                 top: pos.y,
                 borderColor: cfg.color,
                 backgroundColor: `${cfg.color}15`,
-                backdropFilter: 'blur(8px)',
               }}
               onMouseDown={e => handleMouseDown(e, table.id)}
               onMouseUp={() => handleMouseUp(table)}
@@ -1161,44 +1179,44 @@ function SectionCanvas({
               </div>
 
               {/* Table Name & Status Pill */}
-              <div className="flex items-center justify-between pointer-events-none">
-                <span className="font-black text-sm text-foreground tracking-tight flex items-center gap-1.5">
+              <div className="flex items-center justify-between gap-1 pointer-events-none">
+                <span className="min-w-0 font-semibold text-base leading-tight text-foreground truncate">
                   {table.name}
                 </span>
                 <span
-                  className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-full border shadow-2xs"
+                  className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold px-1.5 py-0.5 rounded-full border"
                   style={{ backgroundColor: cfg.bg, color: cfg.color, borderColor: `${cfg.color}40` }}
                 >
-                  <span className="h-1.5 w-1.5 rounded-full animate-pulse" style={{ backgroundColor: cfg.color }} />
+                  <span className="h-1.5 w-1.5 rounded-full " style={{ backgroundColor: cfg.color }} />
                   {cfg.label}
                 </span>
               </div>
 
               {/* Table Capacity & Active Order Status */}
-              <div className="flex items-center justify-between text-[11px] font-medium pointer-events-none">
+              <div className="flex items-center justify-between text-[13px] font-medium pointer-events-none">
                 {activeOrder ? (
-                  <span className="flex items-center gap-1 text-orange-400 font-bold text-[10px] truncate">
-                    <ShoppingBag size={11} />
-                    <span>#{activeOrder.orderNumber} • ${activeOrder.totalAmount.toFixed(0)}</span>
+                  <span className="flex items-center gap-1 text-foreground font-medium text-sm truncate">
+                    <ShoppingBag size={14} />
+                    <span>Bill #{activeOrder.orderNumber} · ₹{activeOrder.totalAmount.toFixed(0)}</span>
                   </span>
                 ) : (
                   <span className="flex items-center gap-1 text-muted-foreground font-semibold">
-                    <Users size={12} className="text-muted-foreground/80" />
-                    <span>{table.capacity} Seats</span>
+                    <Users size={14} className="text-muted-foreground/80" />
+                    <span>{table.capacity} seats</span>
                   </span>
                 )}
               </div>
 
               {/* Bottom Quick Action Bar */}
-              <div className="flex items-center justify-between pt-1 border-t border-border/40 text-xs" onClick={e => e.stopPropagation()}>
+              <div className="flex items-center justify-between pt-1 border-t border-border/40" onMouseDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
                 {/* Orders click indicator */}
                 <button
                   type="button"
                   onClick={() => onTableClick(table)}
-                  className="text-[10px] font-bold text-primary hover:text-primary/80 flex items-center gap-1 px-1 py-0.5 rounded hover:bg-primary/10 transition-colors cursor-pointer"
-                  title="View served orders"
+                  className="h-8 whitespace-nowrap text-sm font-semibold text-primary flex items-center gap-1 px-2 rounded-lg hover:bg-primary/10 transition-colors cursor-pointer"
+                  title="Open bill"
                 >
-                  <Receipt size={11} /> Orders
+                  <Receipt size={14} /> Open bill
                 </button>
 
                 <div className="flex items-center gap-0.5">
@@ -1208,14 +1226,14 @@ function SectionCanvas({
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="h-5 w-5 rounded hover:bg-muted/80 text-muted-foreground hover:text-foreground cursor-pointer"
+                        className="h-8 w-8 rounded-lg hover:bg-muted/80 text-muted-foreground hover:text-foreground cursor-pointer"
                         title="Change status"
                       >
-                        <MoreHorizontal size={11} />
+                        <MoreHorizontal size={16} />
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-40 p-1.5 z-50">
-                      <DropdownMenuLabel className="text-xs font-bold px-2 py-1">Set Status</DropdownMenuLabel>
+                      <DropdownMenuLabel className="text-sm font-semibold px-2 py-1">Mark table as</DropdownMenuLabel>
                       <DropdownMenuSeparator />
                       {(Object.keys(STATUS_CONFIG) as TableStatus[]).map(s => {
                         const scfg = STATUS_CONFIG[s];
@@ -1224,35 +1242,25 @@ function SectionCanvas({
                           <DropdownMenuItem
                             key={s}
                             onClick={() => onStatusChange(table, s)}
-                            className="text-xs font-semibold cursor-pointer gap-2 py-1.5 px-2 rounded-md"
+                            className="text-base cursor-pointer gap-2.5 py-2.5 px-2.5 rounded-md"
                           >
                             <SIcon size={13} style={{ color: scfg.color }} />
                             <span>{scfg.label}</span>
-                            {table.status === s && <span className="ml-auto text-xs font-bold text-primary">✓</span>}
+                            {table.status === s && <Check size={16} className="ml-auto text-primary" />}
                           </DropdownMenuItem>
                         );
                       })}
+                      {canManage && <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem onClick={() => onEditClick(table)} className="text-base cursor-pointer gap-2.5 py-2.5 px-2.5 rounded-md" title="Edit table">
+                          <Pencil size={16} /> Edit table
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => onDelete?.(table)} className="text-base cursor-pointer gap-2.5 py-2.5 px-2.5 rounded-md text-destructive focus:text-destructive" title="Delete table">
+                          <Trash2 size={16} /> Delete table
+                        </DropdownMenuItem>
+                      </>}
                     </DropdownMenuContent>
                   </DropdownMenu>
-
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-5 w-5 rounded hover:bg-muted/80 text-muted-foreground hover:text-foreground cursor-pointer"
-                    onMouseDown={e => { e.stopPropagation(); onEditClick(table); }}
-                    title="Edit table"
-                  >
-                    <Pencil size={11} />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-5 w-5 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 cursor-pointer"
-                    onMouseDown={e => { e.stopPropagation(); onDelete?.(table); }}
-                    title="Delete table"
-                  >
-                    <Trash2 size={11} />
-                  </Button>
                 </div>
               </div>
             </div>
@@ -1296,11 +1304,11 @@ function FloorPlanView({
             variant={activeSection === 'ALL' ? 'default' : 'ghost'}
             size="sm"
             onClick={() => setActiveSection('ALL')}
-            className={`rounded-xl text-xs font-bold h-9 gap-1.5 transition-all cursor-pointer ${
+            className={`rounded-xl text-sm font-semibold h-11 px-4 gap-2 transition-colors cursor-pointer ${
               activeSection === 'ALL' ? 'bg-primary text-primary-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'
             }`}
           >
-            <Layers size={14} /> All Areas ({tables.length})
+            <Layers size={16} /> All areas ({tables.length})
           </Button>
           {sections.map(sec => {
             const count = tables.filter(t => (t.floorSection ?? 'General') === sec).length;
@@ -1311,11 +1319,10 @@ function FloorPlanView({
                 variant={isSelected ? 'default' : 'ghost'}
                 size="sm"
                 onClick={() => setActiveSection(sec)}
-                className={`rounded-xl text-xs font-bold h-9 gap-1.5 transition-all cursor-pointer ${
+                className={`rounded-xl text-sm font-semibold h-11 px-4 gap-2 transition-colors cursor-pointer ${
                   isSelected ? 'bg-primary text-primary-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
-                <span className="h-2 w-2 rounded-full bg-emerald-400" />
                 {sec} ({count})
               </Button>
             );
@@ -1358,6 +1365,7 @@ function ListView({
   onEditClick: (t: Table) => void;
   onDelete: (t: Table) => void;
 }) {
+  const canManage = useAuthStore(s => ['ADMIN', 'MANAGER'].includes(s.profile?.role || ''));
   const sections = [...new Set(tables.map(t => t.floorSection ?? 'General'))];
 
   return (
@@ -1365,7 +1373,7 @@ function ListView({
       {sections.map(section => (
         <div key={section} className="space-y-3.5">
           <div className="flex items-center gap-3">
-            <h4 className="text-sm font-black uppercase tracking-wider text-muted-foreground flex items-center gap-2">
+            <h4 className="text-sm font-semibold text-muted-foreground flex items-center gap-2">
               <span className="h-2.5 w-2.5 rounded-full bg-primary/70" />
               {section}
             </h4>
@@ -1385,16 +1393,16 @@ function ListView({
                 <Card
                   key={table.id}
                   onClick={() => onTableClick(table)}
-                  className="relative overflow-hidden border-2 border-border/80 bg-card/90 hover:border-primary/50 transition-all hover:shadow-lg rounded-2xl group flex flex-col justify-between min-h-[160px] cursor-pointer"
+                  className="relative overflow-hidden border-2 border-border/80 bg-card/90 hover:border-primary/50 transition-colors rounded-2xl group flex flex-col justify-between min-h-[160px] cursor-pointer"
                   style={{ borderLeftColor: cfg.color, borderLeftWidth: 4 }}
                 >
                   <CardContent className="p-5 flex-1 flex flex-col justify-between space-y-4">
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <h5 className="text-2xl font-black tracking-tight text-foreground group-hover:text-primary transition-colors">
+                        <h5 className="text-2xl font-semibold text-foreground">
                           {table.name}
                         </h5>
-                        <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground mt-1">
+                        <div className="flex items-center gap-1.5 text-sm text-muted-foreground mt-1">
                           <Users size={14} className="text-muted-foreground/70" />
                           <span>{table.capacity} seats</span>
                         </div>
@@ -1402,7 +1410,7 @@ function ListView({
 
                       <Badge
                         variant="outline"
-                        className="gap-1.5 py-1 px-3 text-xs font-bold rounded-full border shadow-2xs"
+                        className="gap-1.5 py-1 px-3 text-sm font-semibold rounded-full border"
                         style={{ backgroundColor: cfg.bg, color: cfg.color, borderColor: `${cfg.color}40` }}
                       >
                         <Icon size={13} /> {cfg.label}
@@ -1411,11 +1419,11 @@ function ListView({
 
                     {/* Active Order Pill if served */}
                     {activeOrder && (
-                      <div className="py-1 px-2.5 rounded-lg bg-orange-500/15 border border-orange-500/30 flex items-center justify-between text-xs text-orange-400 font-bold">
+                      <div className="py-2 px-3 rounded-lg bg-muted flex items-center justify-between text-sm text-foreground font-medium">
                         <span className="flex items-center gap-1.5">
-                          <ShoppingBag size={12} /> Order #{activeOrder.orderNumber}
+                          <ShoppingBag size={14} /> Bill #{activeOrder.orderNumber}
                         </span>
-                        <span className="font-mono">${activeOrder.totalAmount.toFixed(2)}</span>
+                        <span className="tabular-nums">₹{activeOrder.totalAmount.toFixed(2)}</span>
                       </div>
                     )}
 
@@ -1425,21 +1433,21 @@ function ListView({
                         variant="outline"
                         size="sm"
                         onClick={() => onTableClick(table)}
-                        className="h-8 text-xs font-bold gap-1.5 px-3 rounded-lg border-border/80 bg-background/50 hover:bg-primary hover:text-primary-foreground hover:border-primary transition-all cursor-pointer"
+                        className="h-11 text-sm font-semibold gap-2 px-4 rounded-lg border-border/80 hover:bg-muted transition-colors cursor-pointer"
                       >
-                        <Receipt size={14} /> Orders
+                        <Receipt size={16} /> Open bill
                       </Button>
 
                       <div className="flex items-center gap-1.5">
                         {/* Status Dropdown Menu */}
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
-                            <Button variant="ghost" size="icon" className="h-8 w-8 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer" title="Change status">
-                              <MoreHorizontal size={15} />
+                            <Button variant="ghost" size="icon" className="h-11 w-11 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer" title="Change status">
+                              <MoreHorizontal size={18} />
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end" className="w-44 p-1.5">
-                            <DropdownMenuLabel className="text-xs font-bold px-2 py-1">Set Table Status</DropdownMenuLabel>
+                            <DropdownMenuLabel className="text-sm font-semibold px-2 py-1">Mark table as</DropdownMenuLabel>
                             <DropdownMenuSeparator />
                             {(Object.keys(STATUS_CONFIG) as TableStatus[]).map(s => {
                               const scfg = STATUS_CONFIG[s];
@@ -1448,7 +1456,7 @@ function ListView({
                                 <DropdownMenuItem
                                   key={s}
                                   onClick={() => onStatusChange(table, s)}
-                                  className="text-xs font-semibold cursor-pointer gap-2.5 py-2 px-2.5 rounded-md"
+                                  className="text-base cursor-pointer gap-2.5 py-2.5 px-2.5 rounded-md"
                                 >
                                   <SIcon size={14} style={{ color: scfg.color }} />
                                   <span>{scfg.label}</span>
@@ -1462,20 +1470,22 @@ function ListView({
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="h-8 w-8 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer"
+                          className="h-11 w-11 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer"
                           onClick={() => onEditClick(table)}
+                          style={{ display: canManage ? undefined : 'none' }}
                           title="Edit table"
                         >
-                          <Pencil size={15} />
+                          <Pencil size={18} />
                         </Button>
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="h-8 w-8 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 cursor-pointer"
+                          className="h-11 w-11 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 cursor-pointer"
                           onClick={() => onDelete(table)}
+                          style={{ display: canManage ? undefined : 'none' }}
                           title="Delete table"
                         >
-                          <Trash2 size={15} />
+                          <Trash2 size={18} />
                         </Button>
                       </div>
                     </div>
@@ -1492,9 +1502,12 @@ function ListView({
 
 // ── Main Tables Page ────────────────────────────────────────────────────────
 export default function TablesPage() {
+  const canSettle = useAuthStore(s => ['ADMIN', 'MANAGER', 'CASHIER'].includes(s.profile?.role || ''));
+  const [settlement, setSettlement] = useState<{ order: Order; seats?: number[] } | null>(null);
+  const canManage = useAuthStore(s => ['ADMIN', 'MANAGER'].includes(s.profile?.role || ''));
   const [tables, setTables] = useState<Table[]>([]);
   const [activeOrders, setActiveOrders] = useState<Order[]>([]);
-  const [view, setView] = useState<'grid' | 'floor'>('floor');
+  const [view, setView] = useState<'grid' | 'floor'>(() => window.matchMedia('(max-width: 767px)').matches ? 'grid' : 'floor');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [selectedTable, setSelectedTable] = useState<Table | null>(null);
   const [viewOrdersTable, setViewOrdersTable] = useState<Table | null>(null);
@@ -1505,6 +1518,11 @@ export default function TablesPage() {
       const [t, o] = await Promise.all([fetchTables(), fetchActiveOrders()]);
       setTables(t);
       setActiveOrders(o);
+      setViewOrdersTable(current => {
+        if (!current) return null;
+        const updated = t.find(table => table.id === current.id);
+        return updated && updated.status !== current.status ? updated : current;
+      });
     } catch (err) {
       console.error('TablesPage reload error:', err);
     }
@@ -1517,6 +1535,8 @@ export default function TablesPage() {
   }, []);
 
   useSocketEvent('payment:completed', reloadData);
+  useSocketEvent('order:updated', reloadData);
+  useSocketEvent('connect', reloadData);
   useSocketEvent('order:statusChanged', reloadData);
   useSocketEvent('order:new', reloadData);
   useSocketEvent('table:updated', reloadData);
@@ -1570,25 +1590,8 @@ export default function TablesPage() {
     }
   };
 
-  const [paymentOrder, setPaymentOrder] = useState<Order | null>(null);
-  const [paymentSeatInfo, setPaymentSeatInfo] = useState<{ seatNumbers: number[]; label: string; amount: number } | null>(null);
   const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
   const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
-
-  const handlePayOrder = (order: Order, seatInfo?: { seatNumbers: number[]; label: string; amount: number }) => {
-    setPaymentOrder(order);
-    setPaymentSeatInfo(seatInfo ?? null);
-  };
-
-  const handlePaymentSuccess = async (paymentId?: string) => {
-    const paidOrder = paymentOrder;
-    setPaymentOrder(null);
-    await reloadData();
-    toast.success('Payment completed! Table is now Available.');
-    if (paidOrder) {
-      handleViewReceipt(paidOrder);
-    }
-  };
 
   const handleViewReceipt = async (order: Order) => {
     try {
@@ -1601,26 +1604,27 @@ export default function TablesPage() {
     }
   };
 
+  const handlePayOrder = (order: Order, seatInfo?: { seatNumbers: number[] }) => {
+    if (canSettle) setSettlement({ order, seats: seatInfo?.seatNumbers });
+  };
+
   return (
     <div className="space-y-6 max-w-[1600px] mx-auto pb-8">
       {/* Stats row with Card components */}
-      <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-5">
+      <div className="grid grid-cols-3 gap-2 sm:gap-3.5 sm:grid-cols-5">
         {[
-          { label: 'Total Tables', value: stats.total,     textColor: '#38bdf8', ringColor: 'rgba(14,165,233,0.15)', dotHex: '#38bdf8', Icon: LayoutGrid },
-          { label: 'Available',    value: stats.available, textColor: '#34d399', ringColor: 'rgba(16,185,129,0.15)', dotHex: '#34d399', Icon: CheckCircle },
-          { label: 'Occupied',     value: stats.occupied,  textColor: '#fb923c', ringColor: 'rgba(249,115,22,0.15)',  dotHex: '#fb923c', Icon: Users },
-          { label: 'Reserved',     value: stats.reserved,  textColor: '#818cf8', ringColor: 'rgba(99,102,241,0.15)', dotHex: '#818cf8', Icon: Clock },
-          { label: 'Cleaning',     value: stats.cleaning,  textColor: '#fbbf24', ringColor: 'rgba(245,158,11,0.15)', dotHex: '#fbbf24', Icon: Sparkles },
+          { label: 'All tables', value: stats.total, dot: '' },
+          { label: 'Free', value: stats.available, dot: STATUS_CONFIG.AVAILABLE.color },
+          { label: 'Busy', value: stats.occupied, dot: STATUS_CONFIG.OCCUPIED.color },
+          { label: 'Booked', value: stats.reserved, dot: STATUS_CONFIG.RESERVED.color },
+          { label: 'Cleaning', value: stats.cleaning, dot: STATUS_CONFIG.CLEANING.color },
         ].map(s => (
-          <Card key={s.label} className="border-border/80 bg-card/90 shadow-sm">
-            <CardContent className="p-4 sm:p-5 flex items-center justify-between">
-              <div>
-                <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">{s.label}</span>
-                <p className="text-2xl sm:text-3xl font-black tracking-tight mt-0.5" style={{ color: s.textColor }}>{s.value}</p>
-              </div>
-              <div className="h-11 w-11 rounded-xl flex items-center justify-center" style={{ backgroundColor: s.ringColor, boxShadow: `0 0 0 1px ${s.dotHex}40` }}>
-                <s.Icon size={20} style={{ color: s.dotHex }} strokeWidth={2} />
-              </div>
+          <Card key={s.label} className="border-border/80 bg-card shadow-none">
+            <CardContent className="p-4 sm:p-5">
+              <span className="flex items-center gap-2 text-sm text-muted-foreground">
+                {s.dot && <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: s.dot }} />}{s.label}
+              </span>
+              <p className="text-2xl sm:text-3xl font-semibold tabular-nums mt-1 text-foreground">{s.value}</p>
             </CardContent>
           </Card>
         ))}
@@ -1630,27 +1634,28 @@ export default function TablesPage() {
       <div className="flex flex-wrap items-center justify-between gap-3 bg-card/60 border border-border/70 p-3 rounded-2xl">
         <Tabs value={view} onValueChange={(v) => setView(v as 'grid' | 'floor')} className="w-auto">
           <TabsList className="bg-muted/60 h-11 p-1 rounded-xl">
-            <TabsTrigger value="grid" className="gap-2 text-xs sm:text-sm font-bold px-4 rounded-lg data-[state=active]:bg-background cursor-pointer">
-              <LayoutGrid size={15} /> Grid View
+            <TabsTrigger value="grid" className="gap-2 text-sm font-semibold px-4 rounded-lg data-[state=active]:bg-background cursor-pointer">
+              <LayoutGrid size={16} /> List
             </TabsTrigger>
-            <TabsTrigger value="floor" className="gap-2 text-xs sm:text-sm font-bold px-4 rounded-lg data-[state=active]:bg-background cursor-pointer">
-              <Map size={15} /> Floor Plan
+            <TabsTrigger value="floor" className="gap-2 text-sm font-semibold px-4 rounded-lg data-[state=active]:bg-background cursor-pointer">
+              <Map size={16} /> Floor map
             </TabsTrigger>
           </TabsList>
         </Tabs>
 
         <div className="flex items-center gap-2.5">
-          {tables.length === 0 && (
+          {canManage && tables.length === 0 && (
             <Button variant="outline" size="sm" onClick={handleSeed} disabled={seeding} className="h-11 gap-2 font-bold rounded-xl text-xs sm:text-sm">
-              <Database size={15} /> {seeding ? 'Generating...' : 'Load Sample Tables'}
+              <Database size={15} /> {seeding ? 'Please wait' : 'Add sample tables'}
             </Button>
           )}
           <Button
             size="sm"
             onClick={() => { setSelectedTable(null); setDialogOpen(true); }}
-            className="h-11 gap-2 bg-primary hover:bg-primary/90 text-primary-foreground font-bold text-xs sm:text-sm rounded-xl shadow-md shadow-orange-500/20 px-4 cursor-pointer"
+            style={{ display: canManage ? undefined : 'none' }}
+            className="h-11 gap-2 bg-primary hover:bg-primary/90 text-primary-foreground font-semibold text-sm rounded-xl px-4 cursor-pointer"
           >
-            <Plus size={16} /> Add Table
+            <Plus size={18} /> Add table
           </Button>
         </div>
       </div>
@@ -1658,13 +1663,13 @@ export default function TablesPage() {
       {/* Main View */}
       {tables.length === 0 ? (
         <Card className="border-dashed p-12 text-center text-muted-foreground">
-          <p className="text-4xl mb-2">🪑</p>
-          <h3 className="text-base font-semibold text-foreground">No tables found</h3>
-          <p className="text-xs text-muted-foreground mt-1 max-w-sm mx-auto">
-            Get started by adding your first restaurant table or generate sample tables.
+          <Armchair size={40} className="mx-auto mb-3 text-muted-foreground/60" />
+          <h3 className="text-lg font-semibold text-foreground">No tables yet</h3>
+          <p className="text-sm text-muted-foreground mt-1 max-w-sm mx-auto">
+            Add the tables in your restaurant to start taking dine-in orders
           </p>
-          <Button className="mt-4 gap-1.5" onClick={() => { setSelectedTable(null); setDialogOpen(true); }}>
-            <Plus size={15} /> Add First Table
+          <Button style={{ display: canManage ? undefined : 'none' }} className="mt-4 gap-1.5" onClick={() => { setSelectedTable(null); setDialogOpen(true); }}>
+            <Plus size={18} /> Add first table
           </Button>
         </Card>
       ) : view === 'grid' ? (
@@ -1708,19 +1713,8 @@ export default function TablesPage() {
         onSuccess={reloadData}
       />
 
-      {/* Cashier Payment Modal */}
-      {paymentOrder && (
-        <PaymentModal
-          order={paymentOrder}
-          overrideAmount={paymentSeatInfo?.amount}
-          seatLabel={paymentSeatInfo?.label}
-          seatNumbers={paymentSeatInfo?.seatNumbers}
-          onClose={() => { setPaymentOrder(null); setPaymentSeatInfo(null); }}
-          onSuccess={handlePaymentSuccess}
-        />
-      )}
-
       {/* Payment Receipt Modal */}
+      {settlement && canSettle && <PaymentConfirmationModal order={settlement.order} seats={settlement.seats} onClose={() => setSettlement(null)} onSettled={(payment) => { setReceiptOrder(settlement.order); setReceiptPayment(payment); setSettlement(null); toast.success('Payment saved. Table is free again'); void reloadData(); }} />}
       {receiptOrder && (
         <ReceiptModal
           order={receiptOrder}

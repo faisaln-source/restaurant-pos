@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import type { Prisma } from '@prisma/client';
 import prisma from '../../lib/prisma';
 import { signAccessToken, signRefreshToken, verifyRefreshToken } from '../../lib/jwt';
 import { badRequest, unauthorized, conflict } from '../../lib/errors';
@@ -49,12 +50,15 @@ export async function pinLogin(input: PinLoginInput) {
     select: { id: true, name: true, email: true, role: true, pin: true },
   });
 
+  let matched: typeof users[number] | undefined;
   for (const user of users) {
     if (user.pin && (await bcrypt.compare(input.pin, user.pin))) {
-      return _issueTokens(user);
+      if (matched) throw unauthorized('PIN is assigned to multiple staff. Ask your administrator to set a unique PIN.');
+      matched = user;
     }
   }
 
+  if (matched) return _issueTokens(matched);
   throw unauthorized('Invalid PIN');
 }
 
@@ -83,13 +87,11 @@ export async function refreshTokens(token: string) {
   const user = await prisma.user.findUnique({ where: { id: payload.userId } });
   if (!user || !user.isActive) throw unauthorized('User not found or inactive');
 
-  // Issue new tokens FIRST, then delete the old one.
-  // This prevents a race where the client gets a 401, tries to refresh, gets
-  // new tokens, but a concurrent refresh attempt deletes the new token before
-  // the client has a chance to save it.
-  const result = await _issueTokens(user);
-  await prisma.refreshToken.deleteMany({ where: { token } });
-  return result;
+  return prisma.$transaction(async tx => {
+    const consumed = await tx.refreshToken.deleteMany({ where: { token } });
+    if (consumed.count !== 1) throw unauthorized('Refresh token already used');
+    return issueTokens(user, tx);
+  });
 }
 
 export async function logout(token: string) {
@@ -115,7 +117,7 @@ export async function changePassword(
 }
 
 // ── Private helper ──────────────────────────────────────────────────────────
-async function _issueTokens(user: { id: string; email: string; role: string; name: string }) {
+export async function issueTokens(user: { id: string; email: string; role: string; name: string }, db: Prisma.TransactionClient = prisma) {
   const payload = { userId: user.id, email: user.email, role: user.role };
 
   const accessToken = signAccessToken(payload);
@@ -124,7 +126,7 @@ async function _issueTokens(user: { id: string; email: string; role: string; nam
   const expiresAt = new Date();
   expiresAt.setDate(expiresAt.getDate() + 7);
 
-  await prisma.refreshToken.upsert({
+  await db.refreshToken.upsert({
     where: { token: refreshToken },
     create: { token: refreshToken, userId: user.id, expiresAt },
     update: { userId: user.id, expiresAt },
@@ -136,3 +138,5 @@ async function _issueTokens(user: { id: string; email: string; role: string; nam
     user: { id: user.id, name: user.name, email: user.email, role: user.role },
   };
 }
+
+const _issueTokens = issueTokens;

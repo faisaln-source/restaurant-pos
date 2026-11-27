@@ -5,7 +5,7 @@ import {
   UserX, Clock, Calendar, MoreVertical, KeyRound,
 } from 'lucide-react';
 import {
-  subscribeToStaff, addStaffMember, updateStaffMember,
+  subscribeToStaff, fetchAllStaff, addStaffMember, updateStaffMember,
   toggleStaffActive, deleteStaffMember, subscribeToTodayShifts,
 } from '../services/staff.service';
 import type { UserProfile, Shift } from '../lib/types';
@@ -23,6 +23,7 @@ import {
   DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import toast from 'react-hot-toast';
+import { useAuthStore } from '../store/authStore';
 
 const ROLE_CONFIG: Record<string, { label: string; icon: typeof Shield; color: string; bg: string }> = {
   ADMIN:   { label: 'Admin',   icon: Shield,        color: '#f87171', bg: 'rgba(248,113,113,0.12)' },
@@ -49,6 +50,7 @@ interface StaffFormData {
 const EMPTY_FORM: StaffFormData = { name: '', email: '', role: 'WAITER', pin: '' };
 
 export default function StaffPage() {
+  const isAdmin = useAuthStore(s => s.profile?.role === 'ADMIN');
   const [staff, setStaff] = useState<UserProfile[]>([]);
   const [shifts, setShifts] = useState<Shift[]>([]);
   const [search, setSearch] = useState('');
@@ -60,7 +62,10 @@ export default function StaffPage() {
   useEffect(() => {
     const unsub1 = subscribeToStaff(setStaff);
     const unsub2 = subscribeToTodayShifts(setShifts);
-    return () => { unsub1(); unsub2(); };
+    let stopped = false;
+    const refresh = () => { void fetchAllStaff().then(s => { if (!stopped) setStaff(s); }).catch(() => toast.error('Could not refresh staff list')); };
+    window.addEventListener('staff:changed', refresh);
+    return () => { stopped = true; unsub1(); unsub2(); window.removeEventListener('staff:changed', refresh); };
   }, []);
 
   const filtered = staff.filter(s =>
@@ -118,8 +123,8 @@ export default function StaffPage() {
         toast.success('Staff member added');
       }
       closeModal();
-    } catch {
-      toast.error('Failed to save staff member');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to save staff member');
     } finally {
       setSaving(false);
     }
@@ -151,39 +156,34 @@ export default function StaffPage() {
         <div className="relative flex-1 max-w-sm">
           <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
           <Input
-            placeholder="Search staff by name, email, or role..."
+            placeholder="Search staff"
             value={search}
             onChange={e => setSearch(e.target.value)}
-            className="pl-10 h-11 bg-card/60 text-sm rounded-xl border-border/80"
+            className="pl-10 h-11 bg-card text-base rounded-xl border-border/80"
           />
         </div>
 
         <Button
           size="sm"
           onClick={openCreate}
-          className="h-11 px-5 gap-2 font-bold text-sm bg-primary hover:bg-primary/90 text-primary-foreground rounded-xl shadow-md shadow-orange-500/20"
+          className="h-11 px-5 gap-2 font-semibold text-base bg-primary hover:bg-primary/90 text-primary-foreground rounded-xl"
         >
-          <Plus size={16} /> Add Staff
+          <Plus size={18} /> Add staff
         </Button>
       </div>
 
       {/* Staff Statistics Cards */}
       <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-4">
         {[
-          { label: 'Total Team', value: staff.length, icon: Users, color: 'text-indigo-400', bg: 'bg-indigo-500/15 ring-1 ring-indigo-500/20' },
-          { label: 'Active Staff', value: activeCount, icon: UserCheck, color: 'text-emerald-400', bg: 'bg-emerald-500/15 ring-1 ring-emerald-500/20' },
-          { label: 'On Shift Today', value: shifts.filter(s => !s.clockOut).length, icon: Clock, color: 'text-amber-400', bg: 'bg-amber-500/15 ring-1 ring-amber-500/20' },
-          { label: 'Inactive', value: staff.length - activeCount, icon: UserX, color: 'text-rose-400', bg: 'bg-rose-500/15 ring-1 ring-rose-500/20' },
+          { label: 'All staff', value: staff.length },
+          { label: 'Can log in', value: activeCount },
+          { label: 'Working now', value: shifts.filter(s => !s.clockOut).length },
+          { label: 'Switched off', value: staff.length - activeCount },
         ].map(s => (
-          <Card key={s.label} className="border-border/80 bg-card/90 shadow-sm rounded-2xl">
-            <CardContent className="p-4 sm:p-5 flex items-center gap-3.5">
-              <div className={`h-12 w-12 rounded-xl flex items-center justify-center shrink-0 ${s.bg} ${s.color}`}>
-                <s.icon size={22} />
-              </div>
-              <div className="min-w-0">
-                <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">{s.label}</span>
-                <p className="text-2xl font-black tracking-tight text-foreground mt-0.5">{s.value}</p>
-              </div>
+          <Card key={s.label} className="border-border/80 bg-card shadow-none rounded-2xl">
+            <CardContent className="p-5">
+              <span className="text-sm text-muted-foreground block">{s.label}</span>
+              <p className="text-3xl font-semibold tabular-nums text-foreground mt-1">{s.value}</p>
             </CardContent>
           </Card>
         ))}
@@ -198,85 +198,81 @@ export default function StaffPage() {
           return (
             <Card
               key={member.id}
-              className={`border-border/70 bg-card/70 hover:border-primary/40 transition-all hover:shadow-md group flex flex-col justify-between ${
+              className={`min-w-0 border-border/70 bg-card hover:border-primary/40 transition-colors group flex flex-col justify-between ${
                 !member.isActive ? 'opacity-60' : ''
               }`}
             >
               <CardContent className="p-4 space-y-3.5">
-                <div className="flex items-start justify-between">
-                  <div className="flex items-center gap-3">
-                    <Avatar className="h-11 w-11 text-white font-bold text-sm shadow-xs" style={{ backgroundColor: bg }}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <Avatar className="h-11 w-11 shrink-0 text-white font-bold text-sm shadow-xs" style={{ backgroundColor: bg }}>
                       <AvatarFallback className="text-white" style={{ backgroundColor: bg }}>
                         {member.name.charAt(0).toUpperCase()}
                       </AvatarFallback>
                     </Avatar>
-                    <div className="min-w-0">
-                      <h4 className="text-sm font-bold text-foreground truncate">{member.name}</h4>
-                      <p className="text-xs text-muted-foreground truncate">{member.email}</p>
+                    <div className="min-w-0 flex-1">
+                      <h4 title={member.name} className="text-base font-semibold text-foreground truncate">{member.name}</h4>
+                      <p title={member.email} className="text-sm text-muted-foreground truncate">{member.email}</p>
                     </div>
                   </div>
 
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-foreground">
-                        <MoreVertical size={14} />
+                      <Button aria-label={`Options for ${member.name}`} disabled={!isAdmin && ['ADMIN', 'MANAGER'].includes(member.role)} variant="ghost" size="icon" className="h-11 w-11 shrink-0 text-muted-foreground hover:text-foreground">
+                        <MoreVertical size={18} />
                       </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-36">
-                      <DropdownMenuItem onClick={() => openEdit(member)} className="text-xs cursor-pointer">
-                        <Edit2 size={13} className="mr-2" /> Edit Details
+                    <DropdownMenuContent align="end" className="w-48">
+                      <DropdownMenuItem onClick={() => openEdit(member)} className="text-base py-2.5 cursor-pointer">
+                        <Edit2 size={16} className="mr-2" /> Edit
                       </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => handleToggleActive(member)} className="text-xs cursor-pointer">
+                      <DropdownMenuItem onClick={() => handleToggleActive(member)} className="text-base py-2.5 cursor-pointer">
                         {member.isActive ? (
                           <>
-                            <UserX size={13} className="mr-2 text-rose-400" /> Deactivate
+                            <UserX size={16} className="mr-2" /> Stop login
                           </>
                         ) : (
                           <>
-                            <UserCheck size={13} className="mr-2 text-emerald-400" /> Activate
+                            <UserCheck size={16} className="mr-2" /> Allow login
                           </>
                         )}
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem
                         onClick={() => handleDelete(member)}
-                        className="text-xs text-destructive focus:text-destructive cursor-pointer"
+                        className="text-base py-2.5 text-destructive focus:text-destructive cursor-pointer"
                       >
-                        <Trash2 size={13} className="mr-2" /> Delete
+                        <Trash2 size={16} className="mr-2" /> Delete
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </div>
 
-                <div className="flex items-center justify-between pt-2 border-t border-border/40 text-xs">
+                <div className="flex items-center justify-between pt-3 border-t border-border/40">
                   <Badge
                     variant="outline"
-                    className="gap-1 text-[11px] font-semibold border-none"
-                    style={{ backgroundColor: roleCfg.bg, color: roleCfg.color }}
+                    className="gap-1.5 text-sm font-medium border-none bg-muted text-foreground"
                   >
-                    <RoleIcon size={11} /> {roleCfg.label}
+                    <RoleIcon size={14} className="text-muted-foreground" /> {roleCfg.label}
                   </Badge>
 
                   <Badge
                     variant={member.isActive ? 'default' : 'secondary'}
-                    className={`text-[10px] font-bold ${
+                    className={`text-sm font-medium ${
                       member.isActive
-                        ? 'bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/20 border-none'
+                        ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-500/20 border-none'
                         : 'bg-muted text-muted-foreground'
                     }`}
                   >
-                    {member.isActive ? 'ACTIVE' : 'INACTIVE'}
+                    {member.isActive ? 'Can log in' : 'Login stopped'}
                   </Badge>
                 </div>
               </CardContent>
 
-              <div className="px-4 py-2.5 bg-muted/20 border-t border-border/50 text-[11px] text-muted-foreground flex items-center justify-between">
+              <div className="px-4 py-3 bg-muted/20 border-t border-border/50 text-sm text-muted-foreground flex items-center justify-between">
                 <span className="flex items-center gap-1.5">
-                  <Calendar size={11} />
-                  {member.createdAt ? new Date(member.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Registered'}
-                </span>
-                <span className="font-mono text-[10px] bg-muted px-1.5 py-0.5 rounded text-muted-foreground">
-                  ID: {member.id.slice(-4)}
+                  <Calendar size={14} />
+                  {member.createdAt ? `Added ${new Date(member.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}` : 'Added'}
                 </span>
               </div>
             </Card>
@@ -328,8 +324,8 @@ export default function StaffPage() {
                 <option value="WAITER">Waiter</option>
                 <option value="CASHIER">Cashier</option>
                 <option value="KITCHEN">Kitchen Staff</option>
-                <option value="MANAGER">Manager</option>
-                <option value="ADMIN">Admin</option>
+                {isAdmin && <option value="MANAGER">Manager</option>}
+                {isAdmin && <option value="ADMIN">Admin</option>}
               </select>
             </div>
 
@@ -343,7 +339,7 @@ export default function StaffPage() {
                   value={form.pin}
                   onChange={e => setForm(f => ({ ...f, pin: e.target.value }))}
                   placeholder={editing ? 'Leave blank to keep current' : '4-digit PIN'}
-                  className="pl-9 font-mono"
+                  className="pl-9 tabular-nums"
                 />
               </div>
             </div>

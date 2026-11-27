@@ -1,6 +1,7 @@
 import { Navigate } from 'react-router-dom';
 import { useAuthStore } from '../../store/authStore';
 import type { UserProfile } from '../../lib/types';
+import { roleHome } from '../../lib/permissions';
 
 interface Props {
   children: React.ReactNode;
@@ -18,7 +19,7 @@ export default function RoleGuard({ children, allowed }: Props) {
 
   if (!allowed.includes(profile.role)) {
     // Kitchen staff → KDS, everyone else → dashboard
-    const fallback = profile.role === 'KITCHEN' ? '/kds' : '/dashboard';
+    const fallback = roleHome(profile.role);
     return <Navigate to={fallback} replace />;
   }
 

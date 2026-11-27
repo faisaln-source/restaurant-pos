@@ -6,7 +6,7 @@
   "moduleNameMapper": {
     "^@/(.*)$": "<rootDir>/src/$1"
   },
-  "setupFilesAfterFramework": [],
+  "setupFilesAfterEnv": [],
   "coverageDirectory": "coverage",
   "collectCoverageFrom": ["src/**/*.ts", "!src/**/*.d.ts", "!src/prisma/seed.ts"]
 }

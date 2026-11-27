@@ -1,0 +1,11 @@
+require('tsx/cjs');
+const assert = require('node:assert/strict');
+const { kitchenPrinterConfigurationIssue, KitchenPrinterConfigurationError, kitchenPrintFailure } = require('../src/lib/kitchen-print-error.ts');
+assert.match(kitchenPrinterConfigurationIssue(''), /No kitchen printer is configured/);
+for (const printer of ['Microsoft Print to PDF', 'Microsoft XPS Document Writer', 'Send To OneNote 2013', 'Fax']) assert.match(kitchenPrinterConfigurationIssue(printer), /virtual printer/);
+assert.equal(kitchenPrinterConfigurationIssue('EPSON TM-T82'), null);
+assert.match(kitchenPrintFailure(new KitchenPrinterConfigurationError(kitchenPrinterConfigurationIssue('')), 'Items added to bill #123.'), /^Items added to bill #123\. No kitchen printer/);
+assert.match(kitchenPrintFailure(new Error('Selected printer is unavailable. details'), 'Order saved.'), /printer is unavailable/);
+assert.match(kitchenPrintFailure(new Error('Printer service timed out. details'), 'Order saved.'), /Check the printer queue/);
+assert.ok(!kitchenPrintFailure(new Error('Private driver traceback'), 'Order saved.').includes('Private driver traceback'));
+console.log('PASS: printer configuration, virtual queue rejection, saved-order messaging, unavailable/timeout guidance and driver-error sanitization; no print jobs submitted');

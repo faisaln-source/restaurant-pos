@@ -10,6 +10,13 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+model RestaurantSetting {
+  id String @id @default("restaurant")
+  restaurantName String @default("RestoPOS")
+  taxRate Decimal @default(5) @db.Decimal(5, 2)
+  autoConfirmOrders Boolean @default(false)
+}
+
 // ─────────────────────────────────────────────
 // ENUMS
 // ─────────────────────────────────────────────
@@ -72,6 +79,18 @@ enum PaymentStatus {
 // ─────────────────────────────────────────────
 // AUTH & USERS
 // ─────────────────────────────────────────────
+
+model DevicePairing {
+  id String @id @default(cuid())
+  inviteHash String @unique
+  claimHash String? @unique
+  deviceName String?
+  status String @default("INVITED")
+  userId String?
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  @@map("device_pairings")
+}
 
 model User {
   id           String   @id @default(cuid())
@@ -188,6 +207,7 @@ model Reservation {
 // ─────────────────────────────────────────────
 
 model Order {
+  seatNumbers Int[] @default([]) @map("seat_numbers")
   id           String      @id @default(cuid())
   orderNumber  Int         @unique @map("order_number") // human readable: 1001, 1002...
   tableId      String?     @map("table_id")

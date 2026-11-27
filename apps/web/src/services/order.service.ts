@@ -14,7 +14,7 @@ function normalizeOrder(o: Order): Order {
   // taxRate may not be stored in DB; derive it from amounts if missing
   const taxRate = Number(
     (o as any).taxRate ??
-    (subtotal > 0 ? Math.round((taxAmount / subtotal) * 100) : 5)
+    (subtotal > 0 ? Math.round((taxAmount / subtotal) * 10000) / 100 : 5)
   );
   return {
     ...o,
@@ -42,12 +42,14 @@ function normalizeOrder(o: Order): Order {
 
 // ── Create new order ───────────────────────────────────────────────────────
 export async function createOrder(data: {
+  seatNumbers?: number[];
   tableId?: string;
   tableName?: string;
   userId?: string;
   userName?: string;
   type: 'DINE_IN' | 'TAKEAWAY' | 'DELIVERY';
   customerName?: string;
+  customerPhone?: string;
   note?: string;
   items: Array<{
     menuItemId: string;
@@ -56,13 +58,16 @@ export async function createOrder(data: {
     menuItemName?: string;
     unitPrice?: number;
     seatNumber?: number | null;
+    isParcel?: boolean;
   }>;
   taxRate?: number;
 }): Promise<Order> {
   const order = await api.post<Order>('/api/orders', {
+    seatNumbers: data.seatNumbers,
     tableId: data.tableId ?? null,
     type: data.type,
     customerName: data.customerName ?? null,
+    customerPhone: data.customerPhone ?? null,
     note: data.note ?? null,
     taxRate: data.taxRate ?? 5,
     items: data.items.map((i) => ({
@@ -70,6 +75,7 @@ export async function createOrder(data: {
       quantity: i.quantity,
       note: i.note,
       seatNumber: i.seatNumber ?? null,
+      isParcel: i.isParcel ?? false,
     })),
   });
   return normalizeOrder(order);

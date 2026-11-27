@@ -25,7 +25,7 @@ export async function getDashboardStats() {
   const totalOrders = orders.length;
   const completedOrders = orders.filter(o => o.status === 'COMPLETED').length;
   const cancelledOrders = orders.filter(o => o.status === 'CANCELLED' || o.status === 'VOIDED').length;
-  const nonCancelled = orders.filter(o => !['CANCELLED', 'VOIDED'].includes(o.status));
+  const nonCancelled = orders.filter(o => o.status === 'COMPLETED');
 
   const totalRevenue = payments.reduce(
     (sum, p) => sum.add(p.amount),
@@ -166,7 +166,7 @@ export async function getTopSellingItems(from: Date, to: Date, limit = 10) {
     where: {
       order: {
         createdAt: { gte: from, lte: to },
-        status: { not: 'VOIDED' },
+        status: 'COMPLETED',
       },
       status: { not: 'CANCELLED' },
     },
@@ -202,7 +202,7 @@ export async function getStaffReport(from: Date, to: Date) {
     by: ['userId'],
     where: {
       createdAt: { gte: from, lte: to },
-      status: { not: 'VOIDED' },
+      status: 'COMPLETED',
     },
     _count: true,
     _sum: { totalAmount: true },

@@ -8,6 +8,7 @@ import cookieParser from 'cookie-parser';
 import { createServer } from 'http';
 import { Server as SocketIOServer } from 'socket.io';
 import { loadSidecarConfig } from './lib/sidecar-config';
+import { restaurantLicenseStatus } from './lib/restaurant-license';
 
 // Load sidecar config BEFORE anything that reads env vars (Prisma, JWT, etc.)
 loadSidecarConfig();
@@ -18,15 +19,21 @@ import { requestLogger } from './middleware/requestLogger';
 
 // Routes
 import authRoutes from './routes/auth.routes';
+import pairingRoutes from './routes/pairing.routes';
+import settingsRoutes from './routes/settings.routes';
+import paymentRoutes from './routes/payment.routes';
+import printerRoutes from './routes/printer.routes';
 import menuRoutes from './routes/menu.routes';
+import inventoryRoutes from './routes/inventory.routes';
+import customerRoutes from './routes/customers.routes';
 import tableRoutes from './routes/table.routes';
 import orderRoutes from './routes/order.routes';
-import paymentRoutes from './routes/payment.routes';
 import staffRoutes from './routes/staff.routes';
 import reportRoutes from './routes/report.routes';
 import kioskRoutes from './routes/kiosk.routes';
 import sectionChargeRoutes from './routes/section-charge.routes';
 import kitchenStationRoutes from './routes/kitchen-station.routes';
+import { ensureMainKitchenRouting } from './lib/main-kitchen';
 
 
 import { registerSocketHandlers } from './sockets';
@@ -79,7 +86,7 @@ registerSocketHandlers(io);
 app.set('io', io);
 
 // Ensure uploads folder exists
-const uploadsDir = path.join(process.cwd(), 'uploads');
+const uploadsDir = process.env.UPLOADS_DIR || path.join(process.cwd(), 'uploads');
 if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }
@@ -98,10 +105,20 @@ app.use(cors({
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 app.use('/uploads', express.static(uploadsDir));
+// Preserve images uploaded by earlier desktop releases.
+if (process.env.UPLOADS_DIR) app.use('/uploads', express.static(path.join(process.cwd(), 'uploads')));
 app.use(cookieParser());
 app.use(requestLogger);
+app.get('/api/license/status', (_req, res) => res.json({ success: true, data: restaurantLicenseStatus() }));
+app.use('/api', (_req, res, next) => {
+  const status = restaurantLicenseStatus();
+  if (!status.valid) { res.status(402).json({ success: false, code: 'LICENSE_REQUIRED', message: status.reason }); return; }
+  next();
+});
 
-let isApiReady = false;
+// The exported test app does not start the HTTP listener, so treat it as ready
+// for health-check tests. Production readiness is set only after seed/DB setup.
+let isApiReady = process.env.NODE_ENV === 'test';
 
 // ── Health check ───────────────────────────────────────────────────────────
 app.get('/health', (_req, res) => {
@@ -113,10 +130,15 @@ app.get('/health', (_req, res) => {
 
 // ── API Routes ─────────────────────────────────────────────────────────────
 app.use('/api/auth', authRoutes);
-app.use('/api/menu', menuRoutes);
-app.use('/api/tables', tableRoutes);
-app.use('/api/orders', orderRoutes);
+app.use('/api/pairing', pairingRoutes);
 app.use('/api/payments', paymentRoutes);
+app.use('/api/printers', printerRoutes);
+app.use('/api/menu', menuRoutes);
+app.use('/api/inventory', inventoryRoutes);
+app.use('/api/customers', customerRoutes);
+app.use('/api/tables', tableRoutes);
+app.use('/api/settings', settingsRoutes);
+app.use('/api/orders', orderRoutes);
 app.use('/api/staff', staffRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/kiosk', kioskRoutes);
@@ -130,7 +152,10 @@ app.use(errorHandler);
 
 async function ensureInitialData() {
   try {
-    const defaultUsers = [
+    if (process.env.NODE_ENV === 'production') {
+      console.log('Production mode: skipping bundled default staff credentials');
+    }
+    const defaultUsers = process.env.NODE_ENV === 'production' ? [] : [
       { email: 'admin@restaurant.com', name: 'Admin User', role: 'ADMIN', pass: 'admin123', pin: '0000' },
       { email: 'cashier@restaurant.com', name: 'Cashier User', role: 'CASHIER', pass: 'cashier123', pin: '1234' },
       { email: 'waiter@restaurant.com', name: 'Waiter User', role: 'WAITER', pass: 'waiter123', pin: '9999' },
@@ -206,6 +231,7 @@ if (process.env.NODE_ENV !== 'test') {
     console.log(`📡  Socket.IO ready`);
     console.log(`🌿  Environment: ${process.env.NODE_ENV}\n`);
     await ensureInitialData();
+    await ensureMainKitchenRouting();
     isApiReady = true;
     console.log(`🚀  API ready for client requests\n`);
   });

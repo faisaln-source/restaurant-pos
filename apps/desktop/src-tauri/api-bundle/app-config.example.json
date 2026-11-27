@@ -1,0 +1,9 @@
+{
+  "DATABASE_URL": "postgresql://postgres:postgres@localhost:5432/restaurant_pos",
+  "JWT_SECRET": "<generated per install>",
+  "JWT_REFRESH_SECRET": "<generated per install>",
+  "LICENSE_PUBLIC_KEY": "5b63692d6fe17fc51ef1c6c0ff8548b7a6350a55b7e3626b669955026a816545",
+  "PORT": "4000",
+  "CORS_ORIGIN": "tauri://localhost,http://tauri.localhost,https://tauri.localhost",
+  "NODE_ENV": "production"
+}

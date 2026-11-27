@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  ShoppingCart, DollarSign, Clock, UtensilsCrossed,
-  TrendingUp, CheckCircle, ArrowRight, ChefHat, BarChart3, Users,
+  ShoppingCart, UtensilsCrossed, ArrowRight, ChefHat, BarChart3, Users, Package, Contact, Receipt,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -24,12 +23,14 @@ interface Stats {
 }
 
 const STATUS_CONFIG: Record<string, { label: string; style: string }> = {
-  PENDING:   { label: 'Pending',   style: 'bg-amber-500/15 text-amber-400 border-amber-500/30' },
-  CONFIRMED: { label: 'Confirmed', style: 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30' },
-  PREPARING: { label: 'Preparing', style: 'bg-orange-500/15 text-orange-400 border-orange-500/30' },
-  READY:     { label: 'Ready',     style: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' },
-  COMPLETED: { label: 'Completed', style: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' },
-  CANCELLED: { label: 'Cancelled', style: 'bg-red-500/15 text-red-400 border-red-500/30' },
+  PENDING:   { label: 'Waiting',   style: 'bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-900/50 dark:text-amber-200 dark:border-amber-700' },
+  CONFIRMED: { label: 'Accepted', style: 'bg-indigo-100 text-indigo-800 border-indigo-300 dark:bg-indigo-900/50 dark:text-indigo-200 dark:border-indigo-700' },
+  PREPARING: { label: 'Cooking', style: 'bg-orange-100 text-orange-800 border-orange-300 dark:bg-orange-900/50 dark:text-orange-200 dark:border-orange-700' },
+  READY:     { label: 'Ready to serve',     style: 'bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-900/50 dark:text-emerald-200 dark:border-emerald-700' },
+  COMPLETED: { label: 'Paid', style: 'bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-900/50 dark:text-emerald-200 dark:border-emerald-700' },
+  CANCELLED: { label: 'Cancelled', style: 'bg-red-100 text-red-800 border-red-300 dark:bg-red-900/50 dark:text-red-200 dark:border-red-700' },
+  VOIDED:    { label: 'Cancelled', style: 'bg-red-100 text-red-800 border-red-300 dark:bg-red-900/50 dark:text-red-200 dark:border-red-700' },
+  SERVED:    { label: 'Served', style: 'bg-cyan-100 text-cyan-800 border-cyan-300 dark:bg-cyan-900/50 dark:text-cyan-200 dark:border-cyan-700' },
 };
 
 export default function DashboardPage() {
@@ -50,8 +51,9 @@ export default function DashboardPage() {
       let revenue = 0;
       let active = 0;
       for (const o of orders) {
+        if (['CANCELLED', 'VOIDED'].includes(o.status)) continue;
         revenue += o.totalAmount ?? 0;
-        if (!['COMPLETED', 'CANCELLED'].includes(o.status)) active++;
+        if (!['COMPLETED', 'SERVED'].includes(o.status)) active++;
       }
 
       const available = tables.filter((t: TableType) => t.status === 'AVAILABLE').length;
@@ -80,108 +82,65 @@ export default function DashboardPage() {
   useSocketEvent('payment:completed', () => loadData());
 
   const statCards = [
-    {
-      label: "Today's Orders",
-      value: stats.todayOrders,
-      icon: ShoppingCart,
-      color: 'text-indigo-400',
-      bg: 'bg-indigo-500/15 ring-1 ring-indigo-500/20',
-      subtitle: `${stats.activeOrders} active now`,
-    },
-    {
-      label: "Today's Revenue",
-      value: `₹${stats.todayRevenue.toFixed(2)}`,
-      icon: DollarSign,
-      color: 'text-emerald-400',
-      bg: 'bg-emerald-500/15 ring-1 ring-emerald-500/20',
-      subtitle: 'Gross sales today',
-    },
-    {
-      label: 'Kitchen Tickets',
-      value: stats.activeOrders,
-      icon: Clock,
-      color: 'text-amber-400',
-      bg: 'bg-amber-500/15 ring-1 ring-amber-500/20',
-      subtitle: 'In preparation',
-    },
-    {
-      label: 'Tables Available',
-      value: `${stats.availableTables} / ${stats.availableTables + stats.occupiedTables}`,
-      icon: UtensilsCrossed,
-      color: 'text-orange-400',
-      bg: 'bg-orange-500/15 ring-1 ring-orange-500/20',
-      subtitle: `${stats.occupiedTables} occupied tables`,
-    },
+    { label: 'Bills today', value: String(stats.todayOrders), note: `${stats.activeOrders} still open` },
+    { label: 'Sales today', value: `₹${stats.todayRevenue.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`, note: 'Before payments are checked' },
+    { label: 'Being cooked', value: String(stats.activeOrders), note: 'Orders in the kitchen' },
+    { label: 'Free tables', value: `${stats.availableTables} of ${stats.availableTables + stats.occupiedTables}`, note: `${stats.occupiedTables} busy` },
   ];
+  const typeLabel: Record<string, string> = { DINE_IN: 'Dine in', TAKEAWAY: 'Parcel', DELIVERY: 'Delivery' };
 
   return (
-    <div className="space-y-6 max-w-[1600px] mx-auto pb-8">
-      {/* Greeting & POS Status Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-card/60 border border-border/70 p-5 sm:p-6 rounded-2xl shadow-xs">
+    <div className="max-w-[1600px] mx-auto flex flex-col gap-4 lg:h-full lg:min-h-0">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">
-            Good {getTimeOfDay()} 👋
-          </h2>
-          <p className="text-sm text-muted-foreground mt-1">
-            Restaurant performance overview &amp; live service statistics.
+          <h2 className="text-2xl sm:text-3xl font-semibold text-foreground">Today</h2>
+          <p className="text-base text-muted-foreground mt-1">
+            {new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}
           </p>
         </div>
-        <div className="flex items-center gap-3 self-start sm:self-auto">
-          <div className="flex items-center gap-2 rounded-full bg-emerald-500/10 border border-emerald-500/25 px-3.5 py-1.5 text-xs font-bold text-emerald-400">
-            <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-            POS Live Sync
-          </div>
-          <span className="text-xs text-muted-foreground hidden md:inline font-mono">
-            Terminal #01
-          </span>
-        </div>
+        <Link to="/orders" className="inline-flex h-12 items-center gap-2 rounded-xl bg-primary px-5 text-base font-semibold text-primary-foreground hover:bg-primary/90 transition-colors">
+          <ShoppingCart className="h-5 w-5" /> Take order
+        </Link>
       </div>
 
-      {/* Large Touch-friendly Metric Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {statCards.map((s) => (
-          <Card key={s.label} className="relative overflow-hidden border-border/80 bg-card/90 shadow-sm hover:border-border transition-all">
-            <CardContent className="flex items-center gap-4 p-5 sm:p-6">
-              <div className={`flex h-14 w-14 items-center justify-center rounded-2xl ${s.bg} ${s.color} shrink-0`}>
-                <s.icon className="h-7 w-7" />
-              </div>
-              <div className="flex flex-col min-w-0">
-                <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">{s.label}</span>
-                {loading ? (
-                  <div className="mt-1 h-8 w-24 animate-pulse rounded bg-muted" />
-                ) : (
-                  <span className="text-2xl sm:text-3xl font-black tracking-tight text-foreground mt-0.5">{s.value}</span>
-                )}
-                <span className="text-[11px] text-muted-foreground mt-0.5 truncate">{s.subtitle}</span>
-              </div>
-              <TrendingUp className="h-4 w-4 absolute right-4 top-4 text-muted-foreground/30 pointer-events-none" />
+          <Card key={s.label} className="border-border/80 bg-card shadow-none">
+            <CardContent className="p-4 sm:p-5">
+              <span className="text-sm text-muted-foreground">{s.label}</span>
+              {loading ? (
+                <div className="mt-2 h-9 w-24 rounded bg-muted" />
+              ) : (
+                <p className="text-3xl font-semibold text-foreground mt-1 tabular-nums">{s.value}</p>
+              )}
+              <p className="text-sm text-muted-foreground mt-1 truncate">{s.note}</p>
             </CardContent>
           </Card>
         ))}
       </div>
 
       {/* Recent Orders - Scrollable Table Container */}
-      <Card className="border-border/80 bg-card/90 shadow-sm overflow-hidden flex flex-col">
+      <Card className="border-border/80 bg-card shadow-none overflow-hidden flex flex-col lg:flex-1 lg:min-h-0">
         <CardHeader className="flex flex-row items-center justify-between p-5 sm:p-6 border-b border-border/60 shrink-0">
           <div>
             <div className="flex items-center gap-2.5">
-              <CardTitle className="text-lg font-bold">Recent Orders</CardTitle>
+              <CardTitle className="text-lg font-semibold">Today's bills</CardTitle>
               {recentOrders.length > 0 && (
                 <Badge variant="secondary" className="text-xs font-bold px-2 py-0.5">
-                  {recentOrders.length} Today
+                  {recentOrders.length}
                 </Badge>
               )}
             </div>
-            <p className="text-xs text-muted-foreground mt-0.5">Live order stream from all terminals &amp; tables</p>
+            <p className="text-sm text-muted-foreground mt-0.5">Newest first, updates by itself</p>
           </div>
           <Link
             to="/orders"
-            className="text-xs sm:text-sm font-bold text-primary hover:text-primary/80 flex items-center gap-1 transition-colors"
+            className="h-11 px-3 rounded-lg text-sm font-semibold text-primary hover:bg-primary/10 flex items-center gap-1 transition-colors"
           >
-            Open POS Terminal <ArrowRight className="h-4 w-4" />
+            Go to orders <ArrowRight className="h-4 w-4" />
           </Link>
         </CardHeader>
-        <CardContent className="p-0">
+        <CardContent className="p-0 flex flex-col lg:flex-1 lg:min-h-0">
           {loading ? (
             <div className="flex items-center justify-center py-16">
               <div className="h-8 w-8 animate-spin rounded-full border-2 border-border border-t-primary" />
@@ -189,18 +148,18 @@ export default function DashboardPage() {
           ) : recentOrders.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-3 py-16 text-muted-foreground">
               <ShoppingCart className="h-10 w-10 opacity-30" />
-              <p className="text-sm font-medium">No orders recorded yet today</p>
+              <p className="text-base">No bills yet today</p>
             </div>
           ) : (
-            <div className="max-h-[340px] overflow-y-auto overflow-x-auto relative">
+            <div className="max-h-[340px] lg:max-h-none lg:flex-1 lg:min-h-0 overflow-y-auto overflow-x-auto relative">
               <Table>
-                <TableHeader className="bg-card/95 backdrop-blur-md sticky top-0 z-10 shadow-2xs border-b border-border/80">
+                <TableHeader className="bg-card sticky top-0 z-10 border-b border-border/80">
                   <TableRow className="border-border/60 hover:bg-transparent">
-                    <TableHead className="w-[100px] h-11 text-xs font-bold uppercase tracking-wider">Order #</TableHead>
-                    <TableHead className="h-11 text-xs font-bold uppercase tracking-wider">Table / Channel</TableHead>
-                    <TableHead className="h-11 text-xs font-bold uppercase tracking-wider">Status</TableHead>
-                    <TableHead className="h-11 text-xs font-bold uppercase tracking-wider">Amount</TableHead>
-                    <TableHead className="text-right h-11 text-xs font-bold uppercase tracking-wider pr-6">Time</TableHead>
+                    <TableHead className="w-[100px] h-11 text-sm">Bill</TableHead>
+                    <TableHead className="h-11 text-sm">Where</TableHead>
+                    <TableHead className="h-11 text-sm">Status</TableHead>
+                    <TableHead className="h-11 text-sm text-right">Amount</TableHead>
+                    <TableHead className="text-right h-11 text-sm pr-6">Time</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -208,28 +167,26 @@ export default function DashboardPage() {
                     const statusInfo = STATUS_CONFIG[o.status] ?? { label: o.status, style: 'bg-muted text-foreground' };
                     return (
                       <TableRow key={o.id} className="border-border/50 hover:bg-muted/40 transition-colors h-13">
-                        <TableCell className="font-mono font-bold text-sm text-foreground">
+                        <TableCell className="tabular-nums font-medium text-base text-foreground">
                           #{o.orderNumber}
                         </TableCell>
                         <TableCell>
                           <div className="flex items-center gap-2">
-                            <span className="font-bold text-sm text-foreground">
-                              {o.tableName ? `Table ${o.tableName}` : 'Direct'}
+                            <span className="font-medium text-base text-foreground">
+                              {o.tableName ? `Table ${o.tableName}` : 'Counter'}
                             </span>
-                            <Badge variant="outline" className="text-[10px] font-semibold uppercase tracking-wider bg-muted/40">
-                              {o.type.replace('_', ' ')}
-                            </Badge>
+                            <span className="text-sm text-muted-foreground">{typeLabel[o.type] ?? o.type}</span>
                           </div>
                         </TableCell>
                         <TableCell>
-                          <Badge variant="outline" className={`font-bold text-[11px] px-2.5 py-0.5 border ${statusInfo.style}`}>
+                          <Badge variant="outline" className={`font-medium text-sm px-2.5 py-0.5 border ${statusInfo.style}`}>
                             {statusInfo.label}
                           </Badge>
                         </TableCell>
-                        <TableCell className="font-extrabold text-base text-foreground font-mono">
+                        <TableCell className="font-semibold text-base text-foreground tabular-nums text-right">
                           ₹{(o.totalAmount ?? 0).toFixed(2)}
                         </TableCell>
-                        <TableCell className="text-right text-xs text-muted-foreground pr-6 font-mono">
+                        <TableCell className="text-right text-sm text-muted-foreground pr-6 tabular-nums">
                           {o.createdAt ? new Date(o.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '—'}
                         </TableCell>
                       </TableRow>
@@ -242,30 +199,27 @@ export default function DashboardPage() {
         </CardContent>
       </Card>
 
-      {/* Quick Actions - Large Tactile POS Touch Tiles */}
       <div>
-        <h3 className="text-base font-bold text-foreground mb-3">POS Quick Navigation</h3>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <h3 className="text-base font-semibold text-foreground mb-2">Go to</h3>
+        <div className="grid grid-cols-3 gap-3 sm:grid-cols-5 lg:grid-cols-9">
           {[
-            { href: '/orders',  icon: ShoppingCart,    label: 'New Order',     desc: 'POS Entry',       color: 'text-primary',     bg: 'bg-primary/15' },
-            { href: '/tables',  icon: UtensilsCrossed, label: 'Floor Plan',    desc: 'Table Layout',    color: 'text-indigo-400',  bg: 'bg-indigo-500/15' },
-            { href: '/menu',    icon: UtensilsCrossed, label: 'Menu Dishes',   desc: 'Pricing & 86',    color: 'text-emerald-400', bg: 'bg-emerald-500/15' },
-            { href: '/kds',     icon: ChefHat,         label: 'Kitchen KDS',   desc: 'Ticket Display',  color: 'text-amber-400',   bg: 'bg-amber-500/15' },
-            { href: '/reports', icon: BarChart3,       label: 'Reports & P&L', desc: 'Daily Analytics', color: 'text-pink-400',    bg: 'bg-pink-500/15' },
-            { href: '/staff',   icon: Users,           label: 'Staff Shifts',  desc: 'Team & Access',   color: 'text-teal-400',    bg: 'bg-teal-500/15' },
+            { href: '/orders', icon: ShoppingCart, label: 'Orders' },
+            { href: '/bills', icon: Receipt, label: 'Bills' },
+            { href: '/tables', icon: UtensilsCrossed, label: 'Tables' },
+            { href: '/kds', icon: ChefHat, label: 'Kitchen' },
+            { href: '/menu', icon: UtensilsCrossed, label: 'Menu' },
+            { href: '/inventory', icon: Package, label: 'Stock' },
+            { href: '/customers', icon: Contact, label: 'Customers' },
+            { href: '/reports', icon: BarChart3, label: 'Reports' },
+            { href: '/staff', icon: Users, label: 'Staff' },
           ].map(a => (
             <Link
               key={a.href}
               to={a.href}
-              className="group flex flex-col items-center justify-center gap-2.5 rounded-2xl border border-border/80 bg-card/90 p-5 transition-all hover:-translate-y-1 hover:border-primary/50 hover:shadow-lg active:scale-95 text-center cursor-pointer min-h-[120px]"
+              className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-border/80 bg-card p-2 h-[76px] text-center hover:border-primary/50 hover:bg-muted/40 transition-colors"
             >
-              <div className={`flex h-12 w-12 items-center justify-center rounded-2xl ${a.bg} ${a.color} transition-transform group-hover:scale-110 shadow-xs`}>
-                <a.icon className="h-6 w-6" />
-              </div>
-              <div>
-                <span className="text-sm font-bold text-foreground block leading-tight">{a.label}</span>
-                <span className="text-[11px] text-muted-foreground mt-0.5 block">{a.desc}</span>
-              </div>
+              <a.icon className="h-6 w-6 text-muted-foreground" />
+              <span className="text-sm font-medium text-foreground">{a.label}</span>
             </Link>
           ))}
         </div>

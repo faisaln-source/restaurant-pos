@@ -44,11 +44,26 @@ export function useTheme() {
     } catch { /* ignore */ }
   }, [theme]);
 
-  const setTheme = useCallback((next: Theme) => setThemeState(next), []);
+  useEffect(() => {
+    const refresh = () => setThemeState(getInitialTheme());
+    window.addEventListener('pos:theme-changed', refresh);
+    window.addEventListener('storage', refresh);
+    return () => {
+      window.removeEventListener('pos:theme-changed', refresh);
+      window.removeEventListener('storage', refresh);
+    };
+  }, []);
+
+  const setTheme = useCallback((next: Theme) => {
+    applyTheme(next);
+    try { localStorage.setItem(STORAGE_KEY, next); } catch { /* storage unavailable */ }
+    setThemeState(next);
+    window.dispatchEvent(new Event('pos:theme-changed'));
+  }, []);
 
   const toggleTheme = useCallback(() => {
-    setThemeState(prev => (prev === 'dark' ? 'light' : 'dark'));
-  }, []);
+    setTheme(getInitialTheme() === 'dark' ? 'light' : 'dark');
+  }, [setTheme]);
 
   return { theme, setTheme, toggleTheme };
 }

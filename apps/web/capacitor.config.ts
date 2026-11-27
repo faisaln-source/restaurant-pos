@@ -26,6 +26,8 @@ const config: CapacitorConfig = {
     },
   },
   android: {
+    // Native HTTPS webview connects to the restaurant's local HTTP API.
+    allowMixedContent: true,
     buildOptions: {
       signingType: 'apksigner',
     },

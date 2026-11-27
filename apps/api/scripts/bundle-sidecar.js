@@ -21,6 +21,12 @@ const path = require('path');
 const API_DIR    = path.resolve(__dirname, '..');
 const BUNDLE_DIR = path.resolve(API_DIR, '../../apps/desktop/src-tauri/api-bundle');
 
+// Validate configuration before replacing a previous working bundle.
+require('dotenv').config({ path: path.join(API_DIR, '.env') });
+for (const name of ['DATABASE_URL', 'JWT_SECRET', 'JWT_REFRESH_SECRET', 'LICENSE_PUBLIC_KEY']) {
+  requiredBuildSecret(name);
+}
+
 console.log('📦 Building API sidecar bundle...\n');
 console.log('  API dir   :', API_DIR);
 console.log('  Bundle dir:', BUNDLE_DIR, '\n');
@@ -63,10 +69,19 @@ console.log(`  Copying node.exe from ${nodeExe}...`);
 fs.copyFileSync(nodeExe, nodeOut);
 
 // 7. Write default app-config.json template
+function requiredBuildSecret(name) {
+  const value = process.env[name]?.trim();
+  if (!value) {
+    throw new Error(`${name} must be set when creating a production sidecar bundle`);
+  }
+  return value;
+}
+
 const configTemplate = {
-  DATABASE_URL:    'postgresql://pos_admin:POS_internal_db_2026!@127.0.0.1:5433/restaurant_pos',
-  JWT_SECRET:      'change-me-on-first-run',
-  LICENSE_SECRET:  'restaurant-pos-master-secret-2026',
+  DATABASE_URL:    requiredBuildSecret('DATABASE_URL'),
+  JWT_SECRET:      requiredBuildSecret('JWT_SECRET'),
+  JWT_REFRESH_SECRET: requiredBuildSecret('JWT_REFRESH_SECRET'),
+  LICENSE_PUBLIC_KEY: requiredBuildSecret('LICENSE_PUBLIC_KEY'),
   PORT:            '4000',
   CORS_ORIGIN:     'tauri://localhost,http://tauri.localhost,https://tauri.localhost',
   NODE_ENV:        'production',
