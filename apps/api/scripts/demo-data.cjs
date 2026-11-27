@@ -173,7 +173,6 @@ async function main() {
       ...process.env, PORT: '4100', CORS_ORIGIN: 'http://127.0.0.1:5174',
       JWT_SECRET: randomBytes(32).toString('hex'),
       JWT_REFRESH_SECRET: randomBytes(32).toString('hex'),
-      RAZORPAY_KEY_ID: '', RAZORPAY_KEY_SECRET: '',
       UPLOADS_DIR: path.join(output, 'uploads'),
     });
     return;

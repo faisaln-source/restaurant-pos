@@ -92,40 +92,15 @@ export async function getPaymentsForRange(from: Date, to: Date): Promise<Payment
   return payments.map(normalizePayment);
 }
 
-export async function createRazorpayOrder(orderId: string, amount: number) {
-  return api.post<{
-    razorpayOrderId: string;
-    amount: number;
-    currency: string;
-    keyId: string;
-  }>('/api/payments/razorpay/order', { orderId, amount });
-}
-
-export async function verifyRazorpayPayment(data: {
-  orderId: string;
-  razorpayOrderId: string;
-  razorpayPaymentId: string;
-  razorpaySignature: string;
-  method?: string;
-}) {
-  return api.post<Payment>('/api/payments/razorpay/verify', data);
-}
-
-export async function getRazorpayConfig() {
-  return api.get<{ keyId: string; enabled: boolean }>('/api/payments/razorpay/config');
-}
-
 export interface DynamicQRResponse {
   upiPayload: string;
   upiId: string;
-  razorpayQrId?: string;
 }
 
 export async function generateDynamicQR(orderId: string, amount?: number) {
   return api.post<DynamicQRResponse>('/api/payments/qr/generate', { orderId, amount });
 }
 
-export async function checkQRPaymentStatus(orderId: string, qrId?: string) {
-  const params = qrId ? `?qrId=${qrId}` : '';
-  return api.get<{ paid: boolean; payment?: Payment }>(`/api/payments/qr/${orderId}/status${params}`);
+export async function checkQRPaymentStatus(orderId: string) {
+  return api.get<{ paid: boolean; payment?: Payment }>(`/api/payments/qr/${orderId}/status`);
 }

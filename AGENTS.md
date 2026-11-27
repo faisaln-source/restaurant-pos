@@ -17,7 +17,7 @@ Never store credentials, tokens, private signing keys, or database contents in m
 documents. Refer to the location/purpose of secret material without its contents.
 
 Product constraint: payment collection happens outside POS. Manual confirmation or
-settlement records must not be confused with gateway capture. Razorpay code remains
-in the repository; do not reactivate or remove flows merely from an old chat summary.
+settlement records must not be confused with gateway capture. Razorpay gateway code was
+removed on 2026-11-27 at the user's request; the plain UPI QR link remains.
 
 Keep memory concise and linked to authoritative files. Record uncertainty explicitly.

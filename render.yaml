@@ -24,12 +24,6 @@ services:
         value: 7d
       - key: CORS_ORIGIN
         sync: false
-      - key: RAZORPAY_KEY_ID
-        value: rzp_test_5173testkey
-      - key: RAZORPAY_KEY_SECRET
-        value: rzp_test_secret_demo123
-      - key: RAZORPAY_CURRENCY
-        value: INR
       - key: RESTAURANT_UPI_ID
         value: quickserve.pos@okaxis
       - key: RESTAURANT_NAME

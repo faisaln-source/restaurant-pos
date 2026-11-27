@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import prisma from '../lib/prisma';
 import { param } from '../lib/params';
 import * as orderService from '../modules/order/order.service';
-import * as razorpayService from '../modules/payment/razorpay.service';
+import * as upiQrService from '../modules/payment/upi-qr.service';
 import { activeMeal, lastCooked, mealSchedule, menuSection } from '../modules/menu/stock.service';
 import { createOrderSchema } from '../modules/order/order.schema';
 import { printKitchenOrder } from './printer.routes';
@@ -102,7 +102,7 @@ router.post('/pay-qr', async (req: Request, res: Response) => {
     return res.status(400).json({ success: false, message: 'orderId is required' });
   }
 
-  const qrData = await razorpayService.generateDynamicQR({ orderId });
+  const qrData = await upiQrService.generateDynamicQR({ orderId });
   res.json({ success: true, data: qrData });
 });
 

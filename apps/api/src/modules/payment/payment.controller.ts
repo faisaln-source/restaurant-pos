@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
 import { param } from '../../lib/params';
 import * as paymentService from './payment.service';
-import * as razorpayService from './razorpay.service';
+import * as upiQrService from './upi-qr.service';
 import { processPaymentSchema } from './payment.schema';
 import { getSettlementQuote } from './settlement.service';
 import { z } from 'zod';
@@ -99,58 +99,13 @@ export async function settleSeats(req: Request, res: Response) {
   res.status(201).json({ success: true, data: result });
 }
 
-// ── Razorpay Endpoints ────────────────────────────────────────────────────────
-
-export async function getRazorpayConfig(_req: Request, res: Response) {
-  const config = razorpayService.getPublicRazorpayConfig();
-  res.json({ success: true, data: config });
-}
-
-export async function createRazorpayOrder(req: Request, res: Response) {
-  const { orderId, amount, currency } = req.body;
-  if (!orderId) {
-    return res.status(400).json({ success: false, message: 'orderId is required' });
-  }
-
-  const data = await razorpayService.createRazorpayOrder({
-    orderId,
-    amount: Number(amount),
-    currency,
-  });
-
-  res.status(201).json({ success: true, data });
-}
-
-export async function verifyRazorpayPayment(req: Request, res: Response) {
-  const { orderId, razorpayOrderId, razorpayPaymentId, razorpaySignature, method } = req.body;
-  if (!orderId || !razorpayOrderId) {
-    return res.status(400).json({ success: false, message: 'orderId and razorpayOrderId are required' });
-  }
-
-  const data = await razorpayService.verifyAndCompleteRazorpayPayment({
-    orderId,
-    razorpayOrderId,
-    razorpayPaymentId: razorpayPaymentId || `pay_${Date.now()}`,
-    razorpaySignature: razorpaySignature || '',
-    method,
-  });
-
-  const io = req.app.get('io');
-  if (io) {
-    io.to('pos').emit('payment:completed', data);
-    io.to('pos').emit('order:statusChanged', { orderId, status: 'COMPLETED' });
-  }
-
-  res.json({ success: true, data });
-}
-
 export async function generateDynamicQR(req: Request, res: Response) {
   const { orderId, amount } = req.body;
   if (!orderId) {
     return res.status(400).json({ success: false, message: 'orderId is required' });
   }
 
-  const data = await razorpayService.generateDynamicQR({
+  const data = await upiQrService.generateDynamicQR({
     orderId,
     amount: amount ? Number(amount) : undefined,
   });
@@ -160,9 +115,8 @@ export async function generateDynamicQR(req: Request, res: Response) {
 
 export async function checkQRPaymentStatus(req: Request, res: Response) {
   const orderId = param(req, 'orderId');
-  const qrId = typeof req.query.qrId === 'string' ? req.query.qrId : undefined;
-
-  const data = await razorpayService.checkQRPaymentStatus(orderId, qrId);
+  
+  const data = await upiQrService.checkQRPaymentStatus(orderId);
 
   if (data.paid && data.payment) {
     const io = req.app.get('io');

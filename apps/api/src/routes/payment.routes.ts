@@ -12,9 +12,6 @@ router.get('/today', ctrl.getTodayPayments);
 // ── Specific named sub-paths before /:id to avoid shadowing ───────────────
 router.get('/order/:orderId', ctrl.getPaymentByOrderId);
 router.get('/order/:orderId/quote', ctrl.settlementQuote);
-router.get('/razorpay/config', ctrl.getRazorpayConfig);
-router.post('/razorpay/order', ctrl.createRazorpayOrder);
-router.post('/razorpay/verify', ctrl.verifyRazorpayPayment);
 router.post('/qr/generate', ctrl.generateDynamicQR);
 router.get('/qr/:orderId/status', ctrl.checkQRPaymentStatus);
 router.post('/', ctrl.processPayment);
